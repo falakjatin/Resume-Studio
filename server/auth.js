@@ -153,7 +153,7 @@ export function requestOrigin(req) {
     }
   }
 
-  return `http://localhost:${process.env.PORT || 3001}`
+  return `Website Hosted`
 }
 
 export function googleRedirectUri(req) {
