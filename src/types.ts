@@ -1,17 +1,4 @@
-export interface AuthUser {
-  email: string
-  name: string
-  picture: string | null
-  sub: string | null
-}
-
-export interface AuthSession {
-  authEnabled: boolean
-  user: AuthUser | null
-}
-
 export interface DriveStatus {
-  authEnabled: boolean
   available: boolean
   connected: boolean
   folderName: string | null

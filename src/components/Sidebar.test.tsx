@@ -199,36 +199,15 @@ describe('Sidebar', () => {
     expect(props.onClose).toHaveBeenCalled()
   })
 
-  it('shows the signed-in user and signs out', async () => {
-    const user = userEvent.setup()
-    const onSignOut = vi.fn()
-    renderSidebar({
-      user: {
-        email: 'ada@example.com',
-        name: 'Ada Lovelace',
-        picture: null,
-        sub: '123',
-      },
-      onSignOut,
-    })
-
-    expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
-    expect(screen.getByText('ada@example.com')).toBeInTheDocument()
-    expect(screen.getByText('AL')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Sign out' }))
-    expect(onSignOut).toHaveBeenCalled()
-  })
-
   it('offers to connect Google Drive when available', () => {
     renderSidebar({
-      drive: { authEnabled: true, available: true, connected: false, folderName: null },
+      drive: { available: true, connected: false, folderName: null },
     })
 
     expect(
       screen.getByRole('link', { name: /Connect Google Drive/ }),
     ).toHaveAttribute('href', '/api/drive/connect')
-    expect(screen.getByText(/Files are stored locally/)).toBeInTheDocument()
+    expect(screen.getByText(/In-session only/)).toBeInTheDocument()
   })
 
   it('shows a connected Drive and disconnects it', async () => {
@@ -236,7 +215,6 @@ describe('Sidebar', () => {
     const onDisconnectDrive = vi.fn()
     renderSidebar({
       drive: {
-        authEnabled: true,
         available: true,
         connected: true,
         folderName: 'Resume Studio',

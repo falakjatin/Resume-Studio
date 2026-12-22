@@ -22,8 +22,6 @@ vi.mock('./components/Editor', () => ({
 }))
 
 const apiMocks = vi.hoisted(() => ({
-  getSession: vi.fn(),
-  logout: vi.fn(),
   getDriveStatus: vi.fn(),
   disconnectDrive: vi.fn(),
   health: vi.fn(),
@@ -105,10 +103,7 @@ beforeEach(() => {
   document.title = 'Resume Studio'
   window.history.replaceState({}, '', '/')
 
-  apiMocks.getSession.mockReset().mockResolvedValue({ authEnabled: false, user: null })
-  apiMocks.logout.mockReset().mockResolvedValue({ ok: true })
   apiMocks.getDriveStatus.mockReset().mockResolvedValue({
-    authEnabled: false,
     available: false,
     connected: false,
     folderName: null,
@@ -207,7 +202,7 @@ describe('App', () => {
 
     expect(await screen.findByDisplayValue('My Resume')).toBeInTheDocument()
     expect(screen.getByTestId('editor')).toHaveValue(BASE_CONTENT)
-    expect(screen.getByText('All changes saved')).toBeInTheDocument()
+    expect(screen.getByText('Saved for this session')).toBeInTheDocument()
     expect(screen.getByText('Resume Studio')).toBeInTheDocument()
     expect(apiMocks.getResume).toHaveBeenCalledWith(BASE_ID)
     expect(document.title).toBe('My Resume · Resume Studio')
@@ -254,7 +249,7 @@ describe('App', () => {
       { timeout: 2_500 },
     )
     await waitFor(() => {
-      expect(screen.getByText('All changes saved')).toBeInTheDocument()
+      expect(screen.getByText('Saved for this session')).toBeInTheDocument()
     })
   })
 
@@ -511,65 +506,4 @@ describe('App', () => {
     expect(screen.getByText('Could not load document.')).toBeInTheDocument()
   })
 
-  it('shows the Google login screen when authentication is enabled', async () => {
-    apiMocks.getSession.mockResolvedValue({ authEnabled: true, user: null })
-    render(<App />)
-
-    expect(await screen.findByText('Continue with Google')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /Continue with Google/ })).toHaveAttribute(
-      'href',
-      '/api/auth/google',
-    )
-    expect(apiMocks.listResumes).not.toHaveBeenCalled()
-  })
-
-  it('shows an auth error from the URL and then removes it', async () => {
-    apiMocks.getSession.mockResolvedValue({ authEnabled: true, user: null })
-    window.history.replaceState(
-      {},
-      '',
-      '/?auth_error=This%20account%20is%20not%20allowed.',
-    )
-    render(<App />)
-
-    expect(await screen.findByRole('alert')).toHaveTextContent('This account is not allowed.')
-    await waitFor(() => expect(window.location.search).toBe(''))
-  })
-
-  it('opens the workspace and shows the signed-in user', async () => {
-    apiMocks.getSession.mockResolvedValue({
-      authEnabled: true,
-      user: {
-        email: 'ada@example.com',
-        name: 'Ada Lovelace',
-        picture: null,
-        sub: '123',
-      },
-    })
-    render(<App />)
-
-    expect(await screen.findByDisplayValue('My Resume')).toBeInTheDocument()
-    expect(screen.getByText('Ada Lovelace')).toBeInTheDocument()
-    expect(screen.getByText('ada@example.com')).toBeInTheDocument()
-  })
-
-  it('signs out and returns to the login screen', async () => {
-    const user = userEvent.setup()
-    apiMocks.getSession.mockResolvedValue({
-      authEnabled: true,
-      user: {
-        email: 'ada@example.com',
-        name: 'Ada Lovelace',
-        picture: null,
-        sub: '123',
-      },
-    })
-    render(<App />)
-    await screen.findByDisplayValue('My Resume')
-
-    await user.click(screen.getByRole('button', { name: 'Sign out' }))
-
-    await waitFor(() => expect(apiMocks.logout).toHaveBeenCalled())
-    expect(await screen.findByText('Continue with Google')).toBeInTheDocument()
-  })
 })

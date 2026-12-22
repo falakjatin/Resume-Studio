@@ -11,14 +11,15 @@ vi.mock('./latex.js', () => ({
 }))
 
 import { createApp } from './app.js'
+import { initStore } from './store.js'
 import {
-  initStore,
-  createResume as createLocalResume,
-  getResume as getLocalResume,
-  listResumes as listLocalResumes,
-  updateResume as updateLocalResume,
-} from './store.js'
-import { createOAuthState, createSessionValue } from './auth.js'
+  createResume as createSessionResume,
+  getResume as getSessionResume,
+  listResumes as listSessionResumes,
+  resetSessions,
+  updateResume as updateSessionResume,
+} from './sessionStore.js'
+import { createOAuthState } from './auth.js'
 import {
   DRIVE_FOLDER_NAME,
   clearDriveTokens,
@@ -29,7 +30,7 @@ import {
 import * as driveStore from './driveStore.js'
 
 const FOLDER_MIME = 'application/vnd.google-apps.folder'
-const OWNER = 'google:sub-ada'
+const OWNER = 'local'
 
 function jsonResponse(data, status = 200) {
   return {
@@ -62,12 +63,6 @@ class FakeDrive {
     this.files = new Map()
     this.counter = 0
     this.tokenResponse = { access_token: 'fresh-token', expires_in: 3600 }
-    this.profile = {
-      email: 'ada@example.com',
-      email_verified: true,
-      name: 'Ada Lovelace',
-      sub: 'sub-ada',
-    }
   }
 
   nextId() {
@@ -107,12 +102,6 @@ class FakeDrive {
     }
     if (parsed.hostname === 'oauth2.googleapis.com' && parsed.pathname === '/revoke') {
       return bufferResponse('', 200)
-    }
-    if (
-      parsed.hostname === 'openidconnect.googleapis.com' &&
-      parsed.pathname === '/v1/userinfo'
-    ) {
-      return jsonResponse(this.profile)
     }
 
     if (parsed.pathname === '/drive/v3/files' && method === 'GET') {
@@ -206,6 +195,7 @@ beforeEach(async () => {
   process.env.GOOGLE_CLIENT_ID = 'test-client-id'
   process.env.GOOGLE_CLIENT_SECRET = 'test-client-secret'
   await initStore()
+  resetSessions()
 
   fake = new FakeDrive()
   vi.stubGlobal('fetch', fake.handle)
@@ -226,15 +216,6 @@ afterEach(async () => {
   vi.unstubAllGlobals()
   await fs.rm(dir, { recursive: true, force: true })
 })
-
-async function sessionCookie() {
-  const value = await createSessionValue({
-    email: 'ada@example.com',
-    name: 'Ada Lovelace',
-    sub: 'sub-ada',
-  })
-  return `resume_session=${value}`
-}
 
 describe('Drive tokens and folders', () => {
   it('stores a refresh token and reports the connection', async () => {
@@ -285,32 +266,32 @@ describe('Drive-backed resume store', () => {
     expect((await driveStore.listResumes(OWNER)).map((item) => item.id)).toEqual([copy.id])
   })
 
-  it('copies existing local resumes into Drive once', async () => {
-    const local = await createLocalResume({
+  it('copies existing session resumes into Drive once', async () => {
+    const local = await createSessionResume({
       owner: OWNER,
       title: 'Local Only',
       content: 'local body',
     })
 
-    expect(await driveStore.migrateLocalResumes(OWNER)).toBe(1)
+    expect(await driveStore.migrateSessionResumes(OWNER)).toBe(1)
     const migrated = await driveStore.getResume(local.id, OWNER)
     expect(migrated).toMatchObject({ title: 'Local Only', content: 'local body' })
 
-    expect(await driveStore.migrateLocalResumes(OWNER)).toBe(0)
+    expect(await driveStore.migrateSessionResumes(OWNER)).toBe(0)
     expect((await driveStore.listResumes(OWNER)).length).toBe(1)
   })
 
-  it('pushes newer local edits back to Drive when reconnecting', async () => {
+  it('pushes newer session edits back to Drive when reconnecting', async () => {
     const created = await driveStore.createResume({
       owner: OWNER,
       title: 'Synced',
       content: 'original',
     })
 
-    await driveStore.copyDriveResumesToLocal(OWNER)
-    await updateLocalResume(created.id, { content: 'edited while offline' }, OWNER)
+    await driveStore.copyDriveResumesToSession(OWNER)
+    await updateSessionResume(created.id, { content: 'edited while offline' }, OWNER)
 
-    expect(await driveStore.migrateLocalResumes(OWNER)).toBe(1)
+    expect(await driveStore.migrateSessionResumes(OWNER)).toBe(1)
     expect((await driveStore.getResume(created.id, OWNER)).content).toBe(
       'edited while offline',
     )
@@ -319,58 +300,47 @@ describe('Drive-backed resume store', () => {
 
 describe('Drive API routes', () => {
   it('reports Drive status and disconnects the account', async () => {
-    const cookie = await sessionCookie()
-
-    const status = await request(app).get('/api/drive/status').set('Cookie', cookie)
+    const status = await request(app).get('/api/drive/status')
     expect(status.status).toBe(200)
     expect(status.body).toMatchObject({
-      authEnabled: true,
       available: true,
       connected: true,
       folderName: DRIVE_FOLDER_NAME,
     })
 
-    const disconnected = await request(app)
-      .post('/api/drive/disconnect')
-      .set('Cookie', cookie)
+    const disconnected = await request(app).post('/api/drive/disconnect')
     expect(disconnected.status).toBe(200)
     expect(disconnected.body).toEqual({ ok: true })
     expect(await isDriveConnected(OWNER)).toBe(false)
 
-    const after = await request(app).get('/api/drive/status').set('Cookie', cookie)
+    const after = await request(app).get('/api/drive/status')
     expect(after.body.connected).toBe(false)
   })
 
-  it('copies Drive documents back locally before disconnecting', async () => {
-    const cookie = await sessionCookie()
+  it('copies Drive documents into the session before disconnecting', async () => {
     const created = await driveStore.createResume({
       owner: OWNER,
       title: 'In Drive',
       content: 'drive body',
     })
-    expect(await listLocalResumes(OWNER)).toHaveLength(0)
+    expect(await listSessionResumes(OWNER)).toHaveLength(0)
 
-    const response = await request(app)
-      .post('/api/drive/disconnect')
-      .set('Cookie', cookie)
+    const response = await request(app).post('/api/drive/disconnect')
 
     expect(response.status).toBe(200)
     expect(response.body).toEqual({ ok: true })
     expect(await isDriveConnected(OWNER)).toBe(false)
 
-    expect((await listLocalResumes(OWNER)).map((item) => item.id)).toEqual([created.id])
-    expect(await getLocalResume(created.id, OWNER)).toMatchObject({
+    expect((await listSessionResumes(OWNER)).map((item) => item.id)).toEqual([created.id])
+    expect(await getSessionResume(created.id, OWNER)).toMatchObject({
       title: 'In Drive',
       content: 'drive body',
     })
   })
 
   it('stores resumes created through the API in Drive', async () => {
-    const cookie = await sessionCookie()
-
     const created = await request(app)
       .post('/api/resumes')
-      .set('Cookie', cookie)
       .send({ title: 'API Drive Resume', templateId: 'blank' })
 
     expect(created.status).toBe(201)
@@ -381,14 +351,12 @@ describe('Drive API routes', () => {
       title: 'API Drive Resume',
     })
 
-    const list = await request(app).get('/api/resumes').set('Cookie', cookie)
+    const list = await request(app).get('/api/resumes')
     expect(list.body.resumes.map((item) => item.id)).toEqual([created.body.resume.id])
   })
 
   it('starts an offline Drive authorization with the Drive scope', async () => {
-    const cookie = await sessionCookie()
-
-    const response = await request(app).get('/api/drive/connect').set('Cookie', cookie)
+    const response = await request(app).get('/api/drive/connect')
     expect(response.status).toBe(302)
 
     const location = new URL(response.headers.location)
@@ -402,7 +370,7 @@ describe('Drive API routes', () => {
 
   it('saves tokens and copies existing documents when the callback completes', async () => {
     await clearDriveTokens(OWNER)
-    const local = await createLocalResume({
+    const local = await createSessionResume({
       title: 'Pre-connect Resume',
       content: 'legacy body',
     })
@@ -411,7 +379,7 @@ describe('Drive API routes', () => {
       access_token: 'connected-access-token',
       refresh_token: 'connected-refresh-token',
       expires_in: 3600,
-      scope: 'openid email profile https://www.googleapis.com/auth/drive.file',
+      scope: 'https://www.googleapis.com/auth/drive.file',
     }
 
     const { state, signed } = await createOAuthState()

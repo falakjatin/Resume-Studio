@@ -9,6 +9,7 @@ import {
   Download,
   Eye,
   FileText,
+  HardDrive,
   Loader2,
   Menu,
   Play,
@@ -19,7 +20,6 @@ import {
 
 import { ApiError, api } from './api'
 import type {
-  AuthSession,
   CompileFailure,
   DriveStatus,
   Health,
@@ -31,7 +31,6 @@ import { Editor } from './components/Editor'
 import { Sidebar } from './components/Sidebar'
 import { Preview, type CompileError } from './components/Preview'
 import { NewResumeModal } from './components/NewResumeModal'
-import { LoginScreen } from './components/LoginScreen'
 import { slugify } from './utils'
 
 type ViewMode = 'split' | 'editor' | 'preview'
@@ -49,14 +48,7 @@ function summaryOf(resume: Resume): ResumeSummary {
 }
 
 export default function App() {
-  const [session, setSession] = useState<AuthSession | null>(null)
-  const [checkingSession, setCheckingSession] = useState(true)
-  const [sessionError, setSessionError] = useState<string | null>(null)
-  const [sessionAttempt, setSessionAttempt] = useState(0)
-  const [authError, setAuthError] = useState<string | null>(() =>
-    new URLSearchParams(window.location.search).get('auth_error'),
-  )
-
+  const [loadingWorkspace, setLoadingWorkspace] = useState(true)
   const [resumes, setResumes] = useState<ResumeSummary[]>([])
   const [templates, setTemplates] = useState<Template[]>([])
   const [health, setHealth] = useState<Health | null>(null)
@@ -104,37 +96,6 @@ export default function App() {
   useEffect(() => () => window.clearTimeout(toastTimer.current), [])
 
   useEffect(() => {
-    let cancelled = false
-    setCheckingSession(true)
-    setSessionError(null)
-
-    api
-      .getSession()
-      .then((value) => {
-        if (cancelled) return
-        setSession(value)
-        setCheckingSession(false)
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return
-        setSessionError(err instanceof Error ? err.message : 'Could not reach the server.')
-        setCheckingSession(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [sessionAttempt])
-
-  useEffect(() => {
-    if (!authError) return
-    const url = new URL(window.location.href)
-    if (!url.searchParams.has('auth_error')) return
-    url.searchParams.delete('auth_error')
-    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
-  }, [authError])
-
-  useEffect(() => {
     const url = new URL(window.location.href)
     const connected = url.searchParams.get('drive')
     const error = url.searchParams.get('drive_error')
@@ -148,28 +109,10 @@ export default function App() {
     window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
   }, [flash])
 
-  useEffect(() => {
-    const onUnauthorized = () => {
-      setSession((prev) => (prev && prev.authEnabled ? { ...prev, user: null } : prev))
-    }
-    window.addEventListener('resume-studio:unauthorized', onUnauthorized)
-    return () => window.removeEventListener('resume-studio:unauthorized', onUnauthorized)
-  }, [])
-
-  const signOut = useCallback(async () => {
-    try {
-      await api.logout()
-    } catch {
-      /* Clear the local session even if the server is unreachable. */
-    }
-    setAuthError(null)
-    setSession((prev) => (prev ? { ...prev, user: null } : prev))
-  }, [])
-
   const handleDisconnectDrive = useCallback(async () => {
     if (
       !window.confirm(
-        'Disconnect Google Drive? Your documents stay in Drive and a copy is saved locally so you can keep working.',
+        'Disconnect Google Drive? Your documents stay in Drive and a copy is kept for this session so you can keep working.',
       )
     ) {
       return
@@ -205,11 +148,7 @@ export default function App() {
     }
   }, [])
 
-  const canLoadWorkspace =
-    !checkingSession && !sessionError && (!session?.authEnabled || Boolean(session.user))
-
   useEffect(() => {
-    if (!canLoadWorkspace) return
     let cancelled = false
     ;(async () => {
       const [list, healthResult, templateResult, driveResult] = await Promise.allSettled([
@@ -240,11 +179,12 @@ export default function App() {
 
       if (templateResult.status === 'fulfilled') setTemplates(templateResult.value.templates)
       if (driveResult.status === 'fulfilled') setDrive(driveResult.value)
+      setLoadingWorkspace(false)
     })()
     return () => {
       cancelled = true
     }
-  }, [canLoadWorkspace])
+  }, [])
 
   useEffect(() => {
     if (!selectedId) {
@@ -287,6 +227,7 @@ export default function App() {
   }, [viewMode])
 
   const dirty = Boolean(resume) && (doc !== resume?.content || title !== resume?.title)
+  const driveConnected = Boolean(drive?.connected)
 
   const persist = useCallback(async (): Promise<boolean> => {
     if (!resume || resume.id !== selectedId) return false
@@ -537,43 +478,17 @@ export default function App() {
 
   const showDocument = Boolean(selectedId) && Boolean(resume) && resume?.id === selectedId && !loadError
 
-  if (checkingSession) {
+  if (loadingWorkspace) {
     return (
-      <div className="login-screen">
-        <div className="login-card">
-          <div className="brand-mark login-mark">
-            <Loader2 size={20} className="spin" />
+      <div className="app">
+        <main className="main">
+          <div className="loading-state">
+            <Loader2 size={22} className="spin" />
+            <span>Opening workspace…</span>
           </div>
-          <h1>Resume Studio</h1>
-          <p className="login-copy">Checking your session…</p>
-        </div>
+        </main>
       </div>
     )
-  }
-
-  if (sessionError) {
-    return (
-      <div className="login-screen">
-        <div className="login-card">
-          <div className="login-mark login-mark-error">
-            <AlertCircle size={22} />
-          </div>
-          <h1>Couldn’t reach Resume Studio</h1>
-          <p className="login-copy">{sessionError}</p>
-          <button
-            className="primary-btn"
-            onClick={() => setSessionAttempt((value) => value + 1)}
-          >
-            <RefreshCw size={15} />
-            Try again
-          </button>
-        </div>
-      </div>
-    )
-  }
-
-  if (session?.authEnabled && !session.user) {
-    return <LoginScreen error={authError} />
   }
 
   return (
@@ -591,8 +506,6 @@ export default function App() {
         onRecheck={() => void checkHealth()}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
-        user={session?.user ?? null}
-        onSignOut={() => void signOut()}
         drive={drive}
         driveBusy={driveBusy}
         onDisconnectDrive={() => void handleDisconnectDrive()}
@@ -618,13 +531,19 @@ export default function App() {
             </div>
             <h1>Your LaTeX resume workspace</h1>
             <p>
-              Write in LaTeX, compile locally, and keep every version of your resume in one
-              place.
+              Write in LaTeX and compile to PDF locally. Connect Google Drive to save your
+              resumes across sessions; otherwise documents stay in this session only.
             </p>
             <button className="primary-btn large" onClick={openNew}>
               <Plus size={16} />
               Create your first document
             </button>
+            {drive?.available && !drive.connected && (
+              <a className="empty-drive-link" href="/api/drive/connect">
+                <HardDrive size={14} />
+                Connect Google Drive to save permanently
+              </a>
+            )}
             <span className="empty-hint">
               Tip: press <kbd>⌘</kbd> + <kbd>↵</kbd> to compile from the editor.
             </span>
@@ -645,7 +564,7 @@ export default function App() {
             <div className="empty-icon error">
               <AlertCircle size={28} />
             </div>
-            <h1>Couldn’t load this document</h1>
+            <h1>{selectedId ? 'Couldn’t load this document' : 'Couldn’t load your workspace'}</h1>
             <p>{loadError}</p>
             <button
               className="primary-btn"
@@ -710,7 +629,9 @@ export default function App() {
                       ? 'Save failed'
                       : dirty
                         ? 'Unsaved changes'
-                        : 'All changes saved'}
+                        : driveConnected
+                          ? 'Saved to Google Drive'
+                          : 'Saved for this session'}
                 </div>
               </div>
 
@@ -783,7 +704,9 @@ export default function App() {
                     main.tex
                   </div>
                   <div className="pane-actions">
-                    <span className="file-hint">LaTeX · autosaves</span>
+                    <span className="file-hint">
+                      LaTeX · {driveConnected ? 'saved to Drive' : 'session only'}
+                    </span>
                   </div>
                 </header>
                 <div className="editor-scroll">

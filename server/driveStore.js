@@ -11,12 +11,8 @@ import {
   listDriveFiles,
   updateDriveFileContent,
 } from './drive.js'
-import {
-  getResume as getLocalResume,
-  importResume as importLocalResume,
-  listResumes as listLocalResumes,
-  pdfPath,
-} from './store.js'
+import { pdfPath } from './store.js'
+import * as sessionStore from './sessionStore.js'
 
 const JSON_MIME = 'application/json'
 const PDF_MIME = 'application/pdf'
@@ -224,7 +220,7 @@ function storedResume(resume, owner) {
   }
 }
 
-export async function migrateLocalResumes(owner) {
+export async function migrateSessionResumes(owner) {
   const folderId = await ensureDriveFolder(owner)
   const files = await listDriveFiles(owner, folderId)
   const existing = new Map(
@@ -233,11 +229,11 @@ export async function migrateLocalResumes(owner) {
       .map((file) => [file.name, file]),
   )
 
-  const local = await listLocalResumes(owner)
+  const local = sessionStore.listResumes(owner)
   let copied = 0
 
   for (const summary of local) {
-    const resume = await getLocalResume(summary.id, owner)
+    const resume = sessionStore.getResume(summary.id, owner)
     if (!resume) continue
 
     const stored = storedResume(resume, owner)
@@ -265,7 +261,7 @@ export async function migrateLocalResumes(owner) {
   return copied
 }
 
-export async function copyDriveResumesToLocal(owner) {
+export async function copyDriveResumesToSession(owner) {
   const folderId = await ensureDriveFolder(owner)
   const files = await listDriveFiles(owner, folderId)
   const jsonFiles = files.filter(
@@ -278,7 +274,7 @@ export async function copyDriveResumesToLocal(owner) {
     const resume = await readResumeFile(owner, folderId, file)
     if (!resume || typeof resume.id !== 'string') continue
 
-    const imported = await importLocalResume(resume, owner)
+    const imported = await sessionStore.importResume(resume, owner)
     if (!imported) continue
 
     const pdfFile = pdfFiles.get(pdfFileName(resume.id))

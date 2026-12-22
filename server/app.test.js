@@ -11,7 +11,8 @@ vi.mock('./latex.js', () => ({
 }))
 
 import { createApp } from './app.js'
-import { initStore, pdfPath, getResume } from './store.js'
+import { initStore, pdfPath } from './store.js'
+import { getResume, resetSessions } from './sessionStore.js'
 import { detectEngine, compileLatex } from './latex.js'
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000'
@@ -27,6 +28,7 @@ beforeEach(async () => {
   dir = await fs.mkdtemp(path.join(os.tmpdir(), 'resume-api-test-'))
   process.env.DATA_DIR = dir
   await initStore()
+  resetSessions()
   vi.mocked(detectEngine).mockResolvedValue('tectonic')
   vi.mocked(compileLatex).mockReset()
 })
