@@ -194,9 +194,7 @@ async function driveFetch(owner, url, options = {}, retry = true) {
 
 async function jsonOrThrow(response, message) {
   if (!response.ok) {
-    const detail = await response.text().catch(() => '')
-    const suffix = detail ? `: ${detail.slice(0, 300)}` : ''
-    throw new DriveError(`${message} (${response.status})${suffix}`)
+    throw new DriveError(`${message} (${response.status})`)
   }
   return response.json()
 }

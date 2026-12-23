@@ -6,11 +6,13 @@ import { pdfPath } from './store.js'
 import { ROOT } from './paths.js'
 import { LOCAL_OWNER } from './resumeUtils.js'
 import { API_ENDPOINTS, API_PREFIX, resumePdfEndpoint } from './endpoints.js'
+import { logError } from './logging.js'
 import * as sessionStore from './sessionStore.js'
 import { TEMPLATES, getTemplate } from './templates.js'
 import * as driveStore from './driveStore.js'
 import {
   DRIVE_FOLDER_NAME,
+  DriveError,
   isDriveConnected,
   revokeDriveTokens,
   saveDriveTokens,
@@ -86,7 +88,7 @@ export function createApp() {
     try {
       tokens = await exchangeGoogleCode(code, googleRedirectUri(req))
     } catch (err) {
-      console.error('Google Drive sign-in failed:', err)
+      logError('Google Drive sign-in failed', err)
       return driveErrorRedirect(
         res,
         'Could not complete Google Drive connection. Please try again.',
@@ -97,8 +99,12 @@ export function createApp() {
       await saveDriveTokens(LOCAL_OWNER, tokens)
       await driveStore.migrateSessionResumes(LOCAL_OWNER)
     } catch (err) {
-      console.error('Could not connect Google Drive:', err)
-      return driveErrorRedirect(res, err.message || 'Could not connect Google Drive.')
+      logError('Could not connect Google Drive', err)
+      const message =
+        err instanceof DriveError
+          ? err.message
+          : 'Could not connect Google Drive. Please try again.'
+      return driveErrorRedirect(res, message)
     }
 
     res.redirect(302, '/?drive=connected')
@@ -142,7 +148,7 @@ export function createApp() {
   app.post(API_ENDPOINTS.driveDisconnect, wrap(async (req, res) => {
     if (res.locals.drive) {
       await driveStore.copyDriveResumesToSession(res.locals.owner).catch((err) => {
-        console.error('Could not copy Drive documents into the session:', err)
+        logError('Could not copy Drive documents into the session', err)
       })
     }
     await revokeDriveTokens(res.locals.owner)
@@ -326,8 +332,14 @@ export function createApp() {
       Number.isInteger(err.status) && err.status >= 400 && err.status < 600
         ? err.status
         : 500
-    if (status >= 500) console.error(err)
-    res.status(status).json({ error: err.message || 'Internal server error.' })
+    if (status >= 500) logError('Unhandled request error', err)
+    const message =
+      status < 500 || err instanceof DriveError
+        ? typeof err.message === 'string' && err.message
+          ? err.message
+          : 'Request failed.'
+        : 'Internal server error.'
+    res.status(status).json({ error: message })
   })
 
   return app

@@ -30,6 +30,7 @@ import { Sidebar } from './components/Sidebar'
 import { Preview, type CompileError } from './components/Preview'
 import { NewResumeModal } from './components/NewResumeModal'
 import { DriveConnectModal } from './components/DriveConnectModal'
+import { DisconnectDriveModal } from './components/DisconnectDriveModal'
 import { slugify } from './utils'
 
 type ViewMode = 'split' | 'editor' | 'preview'
@@ -77,6 +78,7 @@ export default function App() {
 
   const [modalOpen, setModalOpen] = useState(false)
   const [driveConsentOpen, setDriveConsentOpen] = useState(false)
+  const [disconnectOpen, setDisconnectOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
 
@@ -108,13 +110,6 @@ export default function App() {
   }, [flash])
 
   const handleDisconnectDrive = useCallback(async () => {
-    if (
-      !window.confirm(
-        'Disconnect Google Drive? Your documents stay in Drive and a copy is kept for this session so you can keep working.',
-      )
-    ) {
-      return
-    }
     setDriveBusy(true)
     try {
       await api.disconnectDrive()
@@ -123,8 +118,10 @@ export default function App() {
       setResumes(list.resumes)
       setSelectedId(list.resumes[0]?.id ?? null)
       flash('Google Drive disconnected')
+      return true
     } catch (err) {
       flash(err instanceof Error ? err.message : 'Could not disconnect Google Drive.', 'error')
+      return false
     } finally {
       setDriveBusy(false)
     }
@@ -327,7 +324,7 @@ export default function App() {
     compile: () => {
       void compile()
     },
-    enabled: !modalOpen && !driveConsentOpen,
+    enabled: !modalOpen && !driveConsentOpen && !disconnectOpen,
   }
 
   const handleCompileClick = useCallback(() => {
@@ -488,8 +485,10 @@ export default function App() {
 
   const closeSidebar = useCallback(() => setSidebarOpen(false), [])
   const openImport = useCallback(() => fileInputRef.current?.click(), [])
-  const disconnectDrive = useCallback(() => {
-    void handleDisconnectDrive()
+  const requestDisconnectDrive = useCallback(() => setDisconnectOpen(true), [])
+  const closeDisconnect = useCallback(() => setDisconnectOpen(false), [])
+  const confirmDisconnectDrive = useCallback(async () => {
+    if (await handleDisconnectDrive()) setDisconnectOpen(false)
   }, [handleDisconnectDrive])
   const openDriveConsent = useCallback(() => {
     setSidebarOpen(false)
@@ -527,7 +526,7 @@ export default function App() {
         drive={drive}
         driveBusy={driveBusy}
         onConnectDrive={openDriveConsent}
-        onDisconnectDrive={disconnectDrive}
+        onDisconnectDrive={requestDisconnectDrive}
       />
 
       <main className="main">
@@ -747,6 +746,13 @@ export default function App() {
       />
 
       <DriveConnectModal open={driveConsentOpen} onClose={closeDriveConsent} />
+
+      <DisconnectDriveModal
+        open={disconnectOpen}
+        busy={driveBusy}
+        onClose={closeDisconnect}
+        onConfirm={() => void confirmDisconnectDrive()}
+      />
 
       <input
         ref={fileInputRef}

@@ -504,4 +504,28 @@ describe('App', () => {
     expect(screen.getByText('Could not load document.')).toBeInTheDocument()
   })
 
+  it('confirms Google Drive disconnection with a modal instead of a browser popup', async () => {
+    const user = userEvent.setup()
+    apiMocks.getDriveStatus.mockResolvedValue({
+      available: true,
+      connected: true,
+      folderName: 'Resume Studio',
+    })
+    render(<App />)
+    await screen.findByDisplayValue('My Resume')
+
+    await user.click(screen.getByTitle('Disconnect Google Drive'))
+    const dialog = await screen.findByRole('dialog', { name: 'Disconnect Google Drive' })
+    expect(within(dialog).getByText(/stay in your Google Drive/i)).toBeInTheDocument()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Disconnect Google Drive' }))
+    await waitFor(() => {
+      expect(apiMocks.disconnectDrive).toHaveBeenCalled()
+    })
+    expect(await screen.findByText('Google Drive disconnected')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    })
+  })
+
 })
