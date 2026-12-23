@@ -2,7 +2,6 @@ import os from 'node:os'
 import { existsSync } from 'node:fs'
 
 import { createApp } from './app.js'
-import { detectEngine } from './latex.js'
 import { isDriveConfigured } from './auth.js'
 
 if (existsSync('.env')) process.loadEnvFile()
@@ -24,8 +23,7 @@ function lanUrls(port) {
 
 const app = createApp()
 
-app.listen(PORT, HOST, async () => {
-  const engine = await detectEngine()
+app.listen(PORT, HOST, () => {
   const driveConfigured = isDriveConfigured()
   console.log(`\n  Resume Studio API  http://localhost:${PORT}`)
   if (HOST !== '127.0.0.1') {
@@ -39,11 +37,7 @@ app.listen(PORT, HOST, async () => {
       ? '  Google Drive:      enabled (connect to save resumes across sessions)'
       : '  Google Drive:      disabled — resumes stay in this session only (set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to enable saving)',
   )
-  console.log(
-    engine
-      ? `  LaTeX engine: ${engine}\n`
-      : '  LaTeX engine: none found. Run "brew install tectonic".\n',
-  )
+  console.log('  LaTeX compiler:    BusyTeX WebAssembly (runs in your browser)\n')
   if (process.env.NODE_ENV === 'production') {
     console.log(`  UI: http://localhost:${PORT}\n`)
   }

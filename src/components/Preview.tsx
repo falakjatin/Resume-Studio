@@ -97,7 +97,7 @@ export function Preview({
           <div className="compile-overlay">
             <Loader2 size={22} className="spin" />
             <span>Compiling LaTeX…</span>
-            <small>The first compile can take a moment while packages download.</small>
+            <small>The first compile loads the in-browser LaTeX engine.</small>
           </div>
         )}
 

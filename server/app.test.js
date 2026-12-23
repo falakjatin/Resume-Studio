@@ -5,15 +5,9 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-vi.mock('./latex.js', () => ({
-  detectEngine: vi.fn(),
-  compileLatex: vi.fn(),
-}))
-
 import { createApp } from './app.js'
 import { initStore, pdfPath } from './store.js'
 import { getResume, resetSessions } from './sessionStore.js'
-import { detectEngine, compileLatex } from './latex.js'
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000'
 
@@ -29,8 +23,6 @@ beforeEach(async () => {
   process.env.DATA_DIR = dir
   await initStore()
   resetSessions()
-  vi.mocked(detectEngine).mockResolvedValue('tectonic')
-  vi.mocked(compileLatex).mockReset()
 })
 
 afterEach(async () => {
@@ -45,34 +37,6 @@ async function createResume(overrides = {}) {
   expect(response.status).toBe(201)
   return response.body.resume
 }
-
-describe('GET /api/health', () => {
-  it('reports an available engine', async () => {
-    vi.mocked(detectEngine).mockResolvedValueOnce('tectonic')
-
-    const response = await request(app).get('/api/health')
-
-    expect(response.status).toBe(200)
-    expect(response.body).toMatchObject({
-      ok: true,
-      engine: 'tectonic',
-      available: true,
-      message: 'Compiling with tectonic',
-    })
-    expect(detectEngine).toHaveBeenCalledWith(true)
-  })
-
-  it('explains how to install LaTeX when no engine is found', async () => {
-    vi.mocked(detectEngine).mockResolvedValueOnce(null)
-
-    const response = await request(app).get('/api/health')
-
-    expect(response.status).toBe(200)
-    expect(response.body.available).toBe(false)
-    expect(response.body.engine).toBeNull()
-    expect(response.body.message).toMatch(/No LaTeX engine found/)
-  })
-})
 
 describe('GET /api/templates', () => {
   it('returns all built-in templates', async () => {
@@ -265,35 +229,29 @@ describe('POST /api/resumes/:id/duplicate', () => {
   })
 })
 
-describe('POST /api/resumes/:id/compile', () => {
-  it('compiles, stores the PDF, and marks the resume compiled', async () => {
-    const created = await createResume({ content: '\\documentclass{article}' })
-    vi.mocked(compileLatex).mockImplementation(async (_tex, dest) => {
-      await fs.writeFile(dest, '%PDF-1.4 generated in test')
-      return {
-        ok: true,
-        engine: 'tectonic',
-        error: null,
-        log: 'compiled cleanly',
-      }
-    })
+describe('PUT /api/resumes/:id/pdf', () => {
+  const PDF = Buffer.from('%PDF-1.4 generated in browser')
 
-    const response = await request(app).post(`/api/resumes/${created.id}/compile`)
+  it('stores the uploaded PDF and marks the resume compiled', async () => {
+    const created = await createResume({ content: '\\documentclass{article}' })
+
+    const response = await request(app)
+      .put(`/api/resumes/${created.id}/pdf`)
+      .set('Content-Type', 'application/pdf')
+      .send(PDF)
 
     expect(response.status).toBe(200)
-    expect(response.body.ok).toBe(true)
+    expect(response.body).toMatchObject({ ok: true, engine: 'busytex' })
+    expect(response.body.compiledAt).toBeTruthy()
     expect(response.body.pdfUrl).toMatch(
       new RegExp(`^/api/resumes/${created.id}/pdf\\?v=`),
-    )
-    expect(compileLatex).toHaveBeenCalledWith(
-      '\\documentclass{article}',
-      pdfPath(created.id),
     )
 
     const stored = await getResume(created.id)
     expect(stored.lastCompileOk).toBe(true)
     expect(stored.compiledAt).toBeTruthy()
     expect(stored.pdfUrl).toBe(`/api/resumes/${created.id}/pdf`)
+    await expect(fs.readFile(pdfPath(created.id))).resolves.toEqual(PDF)
 
     const pdfResponse = await request(app).get(`/api/resumes/${created.id}/pdf`)
     expect(pdfResponse.status).toBe(200)
@@ -301,30 +259,51 @@ describe('POST /api/resumes/:id/compile', () => {
     expect(pdfResponse.headers['cache-control']).toBe('no-store')
   })
 
-  it('returns 422 and records a failed compile', async () => {
-    const created = await createResume({ content: '\\badcommand' })
-    vi.mocked(compileLatex).mockResolvedValue({
-      ok: false,
-      engine: 'tectonic',
-      error: 'Undefined control sequence',
-      log: 'full compiler output',
-    })
+  it('rejects bodies that are not PDFs', async () => {
+    const created = await createResume()
 
-    const response = await request(app).post(`/api/resumes/${created.id}/compile`)
+    const response = await request(app)
+      .put(`/api/resumes/${created.id}/pdf`)
+      .set('Content-Type', 'application/pdf')
+      .send(Buffer.from('not a pdf'))
 
-    expect(response.status).toBe(422)
-    expect(response.body.error).toBe('Undefined control sequence')
-    expect(response.body.log).toBe('full compiler output')
-
+    expect(response.status).toBe(400)
+    expect(response.body.error).toMatch(/expected a pdf/i)
     const stored = await getResume(created.id)
-    expect(stored.lastCompileOk).toBe(false)
     expect(stored.pdfUrl).toBeNull()
   })
 
   it('returns 404 for unknown ids', async () => {
-    const response = await request(app).post(`/api/resumes/${UNKNOWN_ID}/compile`)
+    const response = await request(app)
+      .put(`/api/resumes/${UNKNOWN_ID}/pdf`)
+      .set('Content-Type', 'application/pdf')
+      .send(PDF)
     expect(response.status).toBe(404)
-    expect(compileLatex).not.toHaveBeenCalled()
+  })
+})
+
+describe('POST /api/resumes/:id/compile-failure', () => {
+  it('records a failed compile', async () => {
+    const created = await createResume()
+    await request(app)
+      .put(`/api/resumes/${created.id}/pdf`)
+      .set('Content-Type', 'application/pdf')
+      .send(Buffer.from('%PDF-1.4 ok'))
+    expect((await getResume(created.id)).lastCompileOk).toBe(true)
+
+    const response = await request(app).post(
+      `/api/resumes/${created.id}/compile-failure`,
+    )
+
+    expect(response.status).toBe(200)
+    expect(response.body).toEqual({ ok: true })
+    const stored = await getResume(created.id)
+    expect(stored.lastCompileOk).toBe(false)
+  })
+
+  it('returns 404 for unknown ids', async () => {
+    const response = await request(app).post(`/api/resumes/${UNKNOWN_ID}/compile-failure`)
+    expect(response.status).toBe(404)
   })
 })
 

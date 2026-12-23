@@ -4,7 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
 import { Sidebar } from './Sidebar'
-import type { Health, ResumeSummary } from '../types'
+import type { ResumeSummary } from '../types'
 
 type SidebarProps = ComponentProps<typeof Sidebar>
 
@@ -22,13 +22,6 @@ function makeResume(overrides: Partial<ResumeSummary> = {}): ResumeSummary {
   }
 }
 
-const availableHealth: Health = {
-  ok: true,
-  engine: 'tectonic',
-  available: true,
-  message: 'Compiling with tectonic',
-}
-
 function renderSidebar(overrides: Partial<SidebarProps> = {}) {
   const props: SidebarProps = {
     resumes: [makeResume()],
@@ -38,9 +31,6 @@ function renderSidebar(overrides: Partial<SidebarProps> = {}) {
     onSelect: vi.fn(),
     onNew: vi.fn(),
     onImport: vi.fn(),
-    health: availableHealth,
-    checkingHealth: false,
-    onRecheck: vi.fn(),
     open: false,
     onClose: vi.fn(),
     ...overrides,
@@ -122,40 +112,9 @@ describe('Sidebar', () => {
     expect(props.onImport).toHaveBeenCalled()
   })
 
-  it('shows a loading state while health is being checked', () => {
-    renderSidebar({ health: null })
-    expect(screen.getByText(/Checking LaTeX/)).toBeInTheDocument()
-  })
-
-  it('shows the detected engine when available', () => {
+  it('shows the in-browser LaTeX engine chip', () => {
     const { container } = renderSidebar()
-    expect(container.textContent).toContain('tectonic ready')
-  })
-
-  it('shows installation instructions and rechecks when no engine is available', async () => {
-    const user = userEvent.setup()
-    const { props } = renderSidebar({
-      health: {
-        ok: false,
-        engine: null,
-        available: false,
-        message: 'No LaTeX engine found.',
-      },
-    })
-
-    expect(screen.getByText('LaTeX not found')).toBeInTheDocument()
-    expect(screen.getByText('brew install tectonic')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: /Recheck/ }))
-    expect(props.onRecheck).toHaveBeenCalled()
-  })
-
-  it('disables the recheck button while checking', () => {
-    renderSidebar({
-      checkingHealth: true,
-      health: { ok: false, engine: null, available: false, message: 'missing' },
-    })
-    expect(screen.getByRole('button', { name: /Recheck/ })).toBeDisabled()
+    expect(container.textContent).toContain('BusyTeX in browser')
   })
 
   it('renders compile status dots for every state', () => {

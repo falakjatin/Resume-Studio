@@ -1,8 +1,6 @@
 import type {
-  CompileFailure,
-  CompileSuccess,
+  CompileSaved,
   DriveStatus,
-  Health,
   Resume,
   ResumeSummary,
   Template,
@@ -45,8 +43,6 @@ export const api = {
   disconnectDrive: () =>
     request<{ ok: boolean }>('/api/drive/disconnect', { method: 'POST' }),
 
-  health: () => request<Health>('/api/health'),
-
   listTemplates: () => request<{ templates: Template[] }>('/api/templates'),
 
   listResumes: () => request<{ resumes: ResumeSummary[] }>('/api/resumes'),
@@ -71,8 +67,18 @@ export const api = {
   duplicateResume: (id: string) =>
     request<{ resume: Resume }>(`/api/resumes/${id}/duplicate`, { method: 'POST' }),
 
-  compileResume: (id: string) =>
-    request<CompileSuccess | CompileFailure>(`/api/resumes/${id}/compile`, {
+  savePdf: (id: string, pdf: Uint8Array) => {
+    const body = new ArrayBuffer(pdf.byteLength)
+    new Uint8Array(body).set(pdf)
+    return request<CompileSaved>(`/api/resumes/${id}/pdf`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/pdf' },
+      body,
+    })
+  },
+
+  markCompileFailed: (id: string) =>
+    request<{ ok: boolean }>(`/api/resumes/${id}/compile-failure`, {
       method: 'POST',
     }),
 }

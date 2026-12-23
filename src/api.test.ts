@@ -21,22 +21,6 @@ beforeEach(() => {
 })
 
 describe('successful requests', () => {
-  it('checks health', async () => {
-    fetchMock.mockResolvedValue(
-      fakeResponse({ ok: true, engine: 'tectonic', available: true, message: 'ready' }),
-    )
-
-    const health = await api.health()
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/health',
-      expect.objectContaining({
-        headers: expect.objectContaining({ 'Content-Type': 'application/json' }),
-      }),
-    )
-    expect(health.engine).toBe('tectonic')
-  })
-
   it('lists templates', async () => {
     fetchMock.mockResolvedValue(fakeResponse({ templates: [] }))
     await expect(api.listTemplates()).resolves.toEqual({ templates: [] })
@@ -101,11 +85,34 @@ describe('successful requests', () => {
     )
   })
 
-  it('compiles a resume', async () => {
-    fetchMock.mockResolvedValue(fakeResponse({ ok: true, pdfUrl: '/pdf' }))
-    await expect(api.compileResume('abc')).resolves.toMatchObject({ ok: true })
+  it('uploads a compiled PDF', async () => {
+    fetchMock.mockResolvedValue(
+      fakeResponse({
+        ok: true,
+        engine: 'busytex',
+        compiledAt: '2026-06-15T12:00:00.000Z',
+        pdfUrl: '/api/resumes/abc/pdf?v=1',
+      }),
+    )
+    const pdf = new Uint8Array([37, 80, 68, 70, 45])
+
+    await expect(api.savePdf('abc', pdf)).resolves.toMatchObject({ ok: true })
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/resumes/abc/compile',
+      '/api/resumes/abc/pdf',
+      expect.objectContaining({
+        method: 'PUT',
+        headers: expect.objectContaining({ 'Content-Type': 'application/pdf' }),
+      }),
+    )
+    const body = fetchMock.mock.calls[0][1].body as ArrayBuffer
+    expect(new Uint8Array(body)).toEqual(pdf)
+  })
+
+  it('marks a compile failure', async () => {
+    fetchMock.mockResolvedValue(fakeResponse({ ok: true }))
+    await expect(api.markCompileFailed('abc')).resolves.toEqual({ ok: true })
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/resumes/abc/compile-failure',
       expect.objectContaining({ method: 'POST' }),
     )
   })
@@ -142,11 +149,11 @@ describe('errors', () => {
       },
     } as unknown as Response)
 
-    await expect(api.health()).rejects.toThrow('Request failed (500)')
+    await expect(api.listTemplates()).rejects.toThrow('Request failed (500)')
   })
 
   it('uses a generic message when the error field is missing', async () => {
     fetchMock.mockResolvedValue(fakeResponse({}, { status: 418 }))
-    await expect(api.health()).rejects.toThrow('Request failed (418)')
+    await expect(api.listTemplates()).rejects.toThrow('Request failed (418)')
   })
 })

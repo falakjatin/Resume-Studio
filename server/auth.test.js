@@ -1,14 +1,9 @@
 // @vitest-environment node
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import request from 'supertest'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-
-vi.mock('./latex.js', () => ({
-  detectEngine: vi.fn(),
-  compileLatex: vi.fn(),
-}))
 
 import { createApp } from './app.js'
 import { initStore } from './store.js'

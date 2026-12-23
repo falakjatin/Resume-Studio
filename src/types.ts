@@ -25,24 +25,9 @@ export interface Template {
   content: string
 }
 
-export interface Health {
-  ok: boolean
-  engine: string | null
-  available: boolean
-  message: string
-}
-
-export interface CompileSuccess {
+export interface CompileSaved {
   ok: true
   engine: string
-  error: null
-  log: string
+  compiledAt: string
   pdfUrl: string
-}
-
-export interface CompileFailure {
-  ok: false
-  engine: string | null
-  error: string
-  log: string
 }

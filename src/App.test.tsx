@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Health, Resume, ResumeSummary, Template } from './types'
+import type { Resume, ResumeSummary, Template } from './types'
 
 vi.mock('./components/Editor', () => ({
   Editor: ({
@@ -21,10 +21,13 @@ vi.mock('./components/Editor', () => ({
   ),
 }))
 
+vi.mock('./latex', () => ({
+  compileLatex: vi.fn(),
+}))
+
 const apiMocks = vi.hoisted(() => ({
   getDriveStatus: vi.fn(),
   disconnectDrive: vi.fn(),
-  health: vi.fn(),
   listTemplates: vi.fn(),
   listResumes: vi.fn(),
   getResume: vi.fn(),
@@ -32,7 +35,8 @@ const apiMocks = vi.hoisted(() => ({
   updateResume: vi.fn(),
   deleteResume: vi.fn(),
   duplicateResume: vi.fn(),
-  compileResume: vi.fn(),
+  savePdf: vi.fn(),
+  markCompileFailed: vi.fn(),
 }))
 
 vi.mock('./api', async () => {
@@ -42,26 +46,13 @@ vi.mock('./api', async () => {
 
 import App from './App'
 import { ApiError } from './api'
+import { compileLatex } from './latex'
 
 const NOW = '2026-06-15T12:00:00.000Z'
 const BASE_ID = '11111111-1111-4111-8111-111111111111'
 const SECOND_ID = '22222222-2222-4222-8222-222222222222'
 const NEW_ID = '33333333-3333-4333-8333-333333333333'
 const BASE_CONTENT = '\\documentclass{article}\n\\begin{document}\nHello\n\\end{document}'
-
-const healthOk: Health = {
-  ok: true,
-  engine: 'tectonic',
-  available: true,
-  message: 'Compiling with tectonic',
-}
-
-const healthMissing: Health = {
-  ok: false,
-  engine: null,
-  available: false,
-  message: 'No LaTeX engine found.',
-}
 
 const templates: Template[] = [
   { id: 'classic', name: 'Classic Resume', description: 'Classic', content: 'classic' },
@@ -109,7 +100,6 @@ beforeEach(() => {
     folderName: null,
   })
   apiMocks.disconnectDrive.mockReset().mockResolvedValue({ ok: true })
-  apiMocks.health.mockReset().mockResolvedValue(healthOk)
   apiMocks.listTemplates.mockReset().mockResolvedValue({ templates })
   apiMocks.listResumes.mockReset().mockImplementation(async () => ({
     resumes: [...documents.values()]
@@ -172,17 +162,28 @@ beforeEach(() => {
     documents.set(copy.id, copy)
     return { resume: copy }
   })
-  apiMocks.compileResume.mockReset().mockImplementation(async (id: string) => {
+  vi.mocked(compileLatex).mockReset().mockResolvedValue({
+    ok: true,
+    pdf: new Uint8Array([37, 80, 68, 70, 45]),
+    error: null,
+    log: '',
+  })
+  apiMocks.savePdf.mockReset().mockImplementation(async (id: string) => {
     const existing = documents.get(id)
     if (!existing) throw new ApiError('Resume not found.', 404, {})
     documents.set(id, { ...existing, compiledAt: NOW, lastCompileOk: true })
     return {
       ok: true,
-      engine: 'tectonic',
-      error: null,
-      log: '',
+      engine: 'busytex',
+      compiledAt: NOW,
       pdfUrl: `/api/resumes/${id}/pdf?v=2`,
     }
+  })
+  apiMocks.markCompileFailed.mockReset().mockImplementation(async (id: string) => {
+    const existing = documents.get(id)
+    if (!existing) throw new ApiError('Resume not found.', 404, {})
+    documents.set(id, { ...existing, lastCompileOk: false })
+    return { ok: true }
   })
 
   vi.spyOn(window, 'confirm').mockReturnValue(true)
@@ -291,8 +292,9 @@ describe('App', () => {
     await user.click(compileButton())
 
     await waitFor(() => {
-      expect(apiMocks.compileResume).toHaveBeenCalledWith(BASE_ID)
+      expect(compileLatex).toHaveBeenCalledWith(BASE_CONTENT)
     })
+    expect(apiMocks.savePdf).toHaveBeenCalledWith(BASE_ID, expect.any(Uint8Array))
     expect(await screen.findByTitle('My Resume PDF preview')).toBeInTheDocument()
     expect(screen.getByText('PDF compiled')).toBeInTheDocument()
   })
@@ -304,21 +306,19 @@ describe('App', () => {
     fireEvent.keyDown(window, { key: 'Enter', metaKey: true })
 
     await waitFor(() => {
-      expect(apiMocks.compileResume).toHaveBeenCalledWith(BASE_ID)
+      expect(compileLatex).toHaveBeenCalledWith(BASE_CONTENT)
     })
     expect(await screen.findByTitle('My Resume PDF preview')).toBeInTheDocument()
   })
 
   it('shows compilation errors and logs', async () => {
     const user = userEvent.setup()
-    apiMocks.compileResume.mockRejectedValue(
-      new ApiError('Compilation failed', 422, {
-        ok: false,
-        engine: 'tectonic',
-        error: 'Undefined control sequence',
-        log: 'full compiler output',
-      }),
-    )
+    vi.mocked(compileLatex).mockResolvedValue({
+      ok: false,
+      pdf: null,
+      error: 'Undefined control sequence',
+      log: 'full compiler output',
+    })
     render(<App />)
     await screen.findByDisplayValue('My Resume')
 
@@ -326,6 +326,7 @@ describe('App', () => {
 
     expect(await screen.findByText('Compilation failed')).toBeInTheDocument()
     expect(screen.getByText('Undefined control sequence')).toBeInTheDocument()
+    expect(apiMocks.markCompileFailed).toHaveBeenCalledWith(BASE_ID)
 
     await user.click(screen.getByRole('button', { name: 'Show log' }))
     expect(screen.getByText('full compiler output')).toBeInTheDocument()
@@ -426,20 +427,17 @@ describe('App', () => {
     expect(apiMocks.createResume).not.toHaveBeenCalled()
   })
 
-  it('warns when no LaTeX engine is installed and rechecks', async () => {
+  it('shows an error when the in-browser engine fails to load', async () => {
     const user = userEvent.setup()
-    apiMocks.health.mockResolvedValue(healthMissing)
+    vi.mocked(compileLatex).mockRejectedValue(new Error('Could not load the engine.'))
     render(<App />)
     await screen.findByDisplayValue('My Resume')
 
-    expect(screen.getByText(/No LaTeX engine detected/)).toBeInTheDocument()
-    expect(screen.getByText('LaTeX not found')).toBeInTheDocument()
+    await user.click(compileButton())
 
-    await user.click(screen.getAllByRole('button', { name: /Recheck/ })[0])
-
-    await waitFor(() => {
-      expect(apiMocks.health).toHaveBeenCalledTimes(2)
-    })
+    expect(await screen.findByText('Compilation failed')).toBeInTheDocument()
+    expect(screen.getByText('Could not load the engine.')).toBeInTheDocument()
+    expect(apiMocks.markCompileFailed).toHaveBeenCalledWith(BASE_ID)
   })
 
   it('reports save failures', async () => {

@@ -5,7 +5,6 @@ import { promises as fs } from 'node:fs'
 import { LOCAL_OWNER, pdfPath, ROOT } from './store.js'
 import * as sessionStore from './sessionStore.js'
 import { TEMPLATES, getTemplate } from './templates.js'
-import { compileLatex, detectEngine } from './latex.js'
 import * as driveStore from './driveStore.js'
 import {
   DRIVE_FOLDER_NAME,
@@ -28,6 +27,7 @@ import {
 } from './auth.js'
 
 const MAX_CONTENT = 1_000_000
+const MAX_PDF = 25 * 1024 * 1024
 
 const wrap = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next)
@@ -145,18 +145,6 @@ export function createApp() {
     res.json({ ok: true })
   }))
 
-  app.get('/api/health', wrap(async (_req, res) => {
-    const engine = await detectEngine(true)
-    res.json({
-      ok: true,
-      engine,
-      available: Boolean(engine),
-      message: engine
-        ? `Compiling with ${engine}`
-        : 'No LaTeX engine found. Install Tectonic with "brew install tectonic".',
-    })
-  }))
-
   app.get('/api/templates', (_req, res) => {
     res.json({ templates: TEMPLATES })
   })
@@ -216,35 +204,57 @@ export function createApp() {
     res.status(201).json({ resume })
   }))
 
-  app.post('/api/resumes/:id/compile', wrap(async (req, res) => {
-    const resume = await res.locals.backend.getResume(req.params.id, res.locals.owner)
-    if (!resume) return res.status(404).json({ error: 'Resume not found.' })
+  app.put(
+    '/api/resumes/:id/pdf',
+    express.raw({ type: 'application/pdf', limit: MAX_PDF }),
+    wrap(async (req, res) => {
+      const resume = await res.locals.backend.getResume(req.params.id, res.locals.owner)
+      if (!resume) return res.status(404).json({ error: 'Resume not found.' })
 
-    const result = await compileLatex(resume.content, pdfPath(resume.id))
-
-    if (!result.ok) {
-      await res.locals.backend.markCompiled(resume.id, false, res.locals.owner)
-      return res.status(422).json(result)
-    }
-
-    if (res.locals.drive) {
-      try {
-        await driveStore.uploadPdf(res.locals.owner, resume.id, pdfPath(resume.id))
-      } catch (err) {
-        await res.locals.backend.markCompiled(resume.id, false, res.locals.owner)
-        throw err
+      const pdf = req.body
+      if (
+        !Buffer.isBuffer(pdf) ||
+        pdf.length < 5 ||
+        pdf.subarray(0, 5).toString('latin1') !== '%PDF-'
+      ) {
+        return res.status(400).json({ error: 'Expected a PDF document.' })
       }
-    }
 
+      const localPdf = pdfPath(resume.id)
+      await fs.mkdir(path.dirname(localPdf), { recursive: true })
+      await fs.writeFile(localPdf, pdf)
+
+      if (res.locals.drive) {
+        try {
+          await driveStore.uploadPdf(res.locals.owner, resume.id, localPdf)
+        } catch (err) {
+          await res.locals.backend.markCompiled(resume.id, false, res.locals.owner)
+          throw err
+        }
+      }
+
+      const updated = await res.locals.backend.markCompiled(
+        resume.id,
+        true,
+        res.locals.owner,
+      )
+      res.json({
+        ok: true,
+        engine: 'busytex',
+        compiledAt: updated.compiledAt,
+        pdfUrl: `/api/resumes/${resume.id}/pdf?v=${encodeURIComponent(updated.compiledAt)}`,
+      })
+    }),
+  )
+
+  app.post('/api/resumes/:id/compile-failure', wrap(async (req, res) => {
     const updated = await res.locals.backend.markCompiled(
-      resume.id,
-      true,
+      req.params.id,
+      false,
       res.locals.owner,
     )
-    res.json({
-      ...result,
-      pdfUrl: `/api/resumes/${resume.id}/pdf?v=${encodeURIComponent(updated.compiledAt)}`,
-    })
+    if (!updated) return res.status(404).json({ error: 'Resume not found.' })
+    res.json({ ok: true })
   }))
 
   app.get('/api/resumes/:id/pdf', wrap(async (req, res) => {

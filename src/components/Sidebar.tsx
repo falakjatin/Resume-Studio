@@ -1,16 +1,14 @@
 import {
-  AlertTriangle,
   FileText,
   HardDrive,
   Loader2,
   Plus,
-  RefreshCw,
   Search,
   Unplug,
   Upload,
   X,
 } from 'lucide-react'
-import type { DriveStatus, Health, ResumeSummary } from '../types'
+import type { DriveStatus, ResumeSummary } from '../types'
 import { timeAgo } from '../utils'
 
 interface SidebarProps {
@@ -21,9 +19,6 @@ interface SidebarProps {
   onSelect: (id: string) => void
   onNew: () => void
   onImport: () => void
-  health: Health | null
-  checkingHealth: boolean
-  onRecheck: () => void
   open: boolean
   onClose: () => void
   drive?: DriveStatus | null
@@ -49,9 +44,6 @@ export function Sidebar({
   onSelect,
   onNew,
   onImport,
-  health,
-  checkingHealth,
-  onRecheck,
   open,
   onClose,
   drive,
@@ -149,41 +141,12 @@ export function Sidebar({
         </nav>
 
         <div className="sidebar-footer">
-          {health === null && (
-            <div className="engine-chip">
-              <Loader2 size={14} className="spin" />
-              <span>Checking LaTeX…</span>
-            </div>
-          )}
-
-          {health?.available && (
-            <div className="engine-chip ok">
-              <span className="dot dot-ok" />
-              <span>
-                {health.engine} <span className="engine-note">ready</span>
-              </span>
-            </div>
-          )}
-
-          {health && !health.available && (
-            <div className="engine-warning">
-              <div className="engine-warning-title">
-                <AlertTriangle size={14} />
-                LaTeX not found
-              </div>
-              <p>
-                Install Tectonic with <code>brew install tectonic</code>, then recheck.
-              </p>
-              <button className="ghost-btn" onClick={onRecheck} disabled={checkingHealth}>
-                {checkingHealth ? (
-                  <Loader2 size={13} className="spin" />
-                ) : (
-                  <RefreshCw size={13} />
-                )}
-                Recheck
-              </button>
-            </div>
-          )}
+          <div className="engine-chip ok">
+            <span className="dot dot-ok" />
+            <span>
+              BusyTeX <span className="engine-note">in browser</span>
+            </span>
+          </div>
 
           {drive?.available && (
             drive.connected ? (

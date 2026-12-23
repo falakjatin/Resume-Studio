@@ -9,26 +9,32 @@ export const TEMPLATES = [
 \documentclass[11pt,a4paper]{article}
 
 \usepackage[margin=0.75in]{geometry}
-\usepackage{enumitem}
-\usepackage{titlesec}
+\usepackage{color}
 \usepackage{hyperref}
-\usepackage{xcolor}
-\usepackage{parskip}
 
-\definecolor{accent}{HTML}{1F4E79}
+\definecolor{accent}{RGB}{31,78,121}
 \hypersetup{colorlinks=true, urlcolor=accent, linkcolor=accent}
 \pagestyle{empty}
 \setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
 
-\titleformat{\section}{\large\bfseries\color{accent}}{}{0em}{}[\vspace{-0.55em}\rule{\textwidth}{0.6pt}]
-\titlespacing*{\section}{0pt}{1.0em}{0.45em}
+\makeatletter
+\renewcommand\section{\@startsection{section}{1}{0pt}{1.0em}{0.45em}{\normalfont\large\bfseries\color{accent}}}
+\makeatother
+
+\let\olditemize\itemize
+\let\endolditemize\enditemize
+\renewenvironment{itemize}{%
+  \olditemize
+  \setlength{\itemsep}{1pt}%
+  \setlength{\topsep}{2pt}%
+  \setlength{\parsep}{0pt}%
+}{\endolditemize}
 
 \newcommand{\entry}[4]{%
   \textbf{#1} \hfill #2 \\
   \textit{#3} \hfill \textit{#4}%
 }
-
-\setlist[itemize]{leftmargin=1.2em, itemsep=1pt, topsep=2pt, parsep=0pt}
 
 \begin{document}
 
@@ -90,14 +96,14 @@ technologies you used. \textit{(React, Node.js, PostgreSQL)}
 \documentclass[11pt,a4paper]{article}
 
 \usepackage[margin=1in]{geometry}
+\usepackage{color}
 \usepackage{hyperref}
-\usepackage{xcolor}
-\usepackage{parskip}
 
-\definecolor{accent}{HTML}{1F4E79}
+\definecolor{accent}{RGB}{31,78,121}
 \hypersetup{colorlinks=true, urlcolor=accent, linkcolor=accent}
 \pagestyle{empty}
 \setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
 
 \begin{document}
 
@@ -154,7 +160,6 @@ Your Name
 
 \usepackage[margin=1in]{geometry}
 \usepackage{hyperref}
-\usepackage{xcolor}
 
 \begin{document}
 

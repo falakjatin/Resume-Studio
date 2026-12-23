@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
-  AlertTriangle,
   CheckCircle2,
   Code2,
   Columns2,
@@ -18,11 +17,10 @@ import {
   Trash2,
 } from 'lucide-react'
 
-import { ApiError, api } from './api'
+import { api } from './api'
+import { compileLatex } from './latex'
 import type {
-  CompileFailure,
   DriveStatus,
-  Health,
   Resume,
   ResumeSummary,
   Template,
@@ -51,8 +49,6 @@ export default function App() {
   const [loadingWorkspace, setLoadingWorkspace] = useState(true)
   const [resumes, setResumes] = useState<ResumeSummary[]>([])
   const [templates, setTemplates] = useState<Template[]>([])
-  const [health, setHealth] = useState<Health | null>(null)
-  const [checkingHealth, setCheckingHealth] = useState(true)
   const [drive, setDrive] = useState<DriveStatus | null>(null)
   const [driveBusy, setDriveBusy] = useState(false)
 
@@ -132,28 +128,11 @@ export default function App() {
     }
   }, [flash])
 
-  const checkHealth = useCallback(async () => {
-    setCheckingHealth(true)
-    try {
-      setHealth(await api.health())
-    } catch {
-      setHealth({
-        ok: false,
-        engine: null,
-        available: false,
-        message: 'Could not reach the server.',
-      })
-    } finally {
-      setCheckingHealth(false)
-    }
-  }, [])
-
   useEffect(() => {
     let cancelled = false
     ;(async () => {
-      const [list, healthResult, templateResult, driveResult] = await Promise.allSettled([
+      const [list, templateResult, driveResult] = await Promise.allSettled([
         api.listResumes(),
-        api.health(),
         api.listTemplates(),
         api.getDriveStatus(),
       ])
@@ -165,17 +144,6 @@ export default function App() {
       } else {
         setLoadError(list.reason instanceof Error ? list.reason.message : 'Failed to load.')
       }
-
-      if (healthResult.status === 'fulfilled') setHealth(healthResult.value)
-      else {
-        setHealth({
-          ok: false,
-          engine: null,
-          available: false,
-          message: 'Could not reach the server.',
-        })
-      }
-      setCheckingHealth(false)
 
       if (templateResult.status === 'fulfilled') setTemplates(templateResult.value.templates)
       if (driveResult.status === 'fulfilled') setDrive(driveResult.value)
@@ -261,9 +229,22 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [doc, title, resume, selectedId, loadingResume, persist])
 
+  const markCompileFailed = useCallback(async (id: string) => {
+    setResume((prev) =>
+      prev && prev.id === id ? { ...prev, lastCompileOk: false } : prev,
+    )
+    setResumes((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, lastCompileOk: false } : item,
+      ),
+    )
+    await api.markCompileFailed(id).catch(() => {})
+  }, [])
+
   const compile = useCallback(async () => {
     if (!resume || resume.id !== selectedId || compilingRef.current) return
     compilingRef.current = true
+    const id = resume.id
 
     try {
       if (doc !== resume.content || title !== resume.title) {
@@ -273,47 +254,64 @@ export default function App() {
 
       setCompiling(true)
       setCompileError(null)
-      const result = await api.compileResume(resume.id)
-      if (result.ok) {
-        const compiledAt = new Date().toISOString()
-        setResume((prev) =>
-          prev && prev.id === resume.id
-            ? { ...prev, pdfUrl: result.pdfUrl, compiledAt, lastCompileOk: true }
-            : prev,
-        )
-        setResumes((prev) =>
-          prev.map((item) =>
-            item.id === resume.id ? { ...item, compiledAt, lastCompileOk: true } : item,
-          ),
-        )
-        flash('PDF compiled')
-      }
-    } catch (err) {
-      if (err instanceof ApiError) {
-        const data = err.data as Partial<CompileFailure> | null
+
+      let result
+      try {
+        result = await compileLatex(doc)
+      } catch (err) {
         setCompileError({
-          error: data?.error ?? err.message,
-          log: data?.log ?? '',
-        })
-      } else {
-        setCompileError({
-          error: err instanceof Error ? err.message : 'Compilation failed.',
+          error: err instanceof Error ? err.message : 'LaTeX compilation failed.',
           log: '',
         })
+        await markCompileFailed(id)
+        return
       }
+
+      if (!result.ok) {
+        setCompileError({ error: result.error, log: result.log })
+        await markCompileFailed(id)
+        return
+      }
+
+      let saved
+      try {
+        saved = await api.savePdf(id, result.pdf)
+      } catch (err) {
+        setCompileError({
+          error: err instanceof Error ? err.message : 'Could not save the compiled PDF.',
+          log: '',
+        })
+        await markCompileFailed(id)
+        return
+      }
+
       setResume((prev) =>
-        prev && prev.id === resume.id ? { ...prev, lastCompileOk: false } : prev,
+        prev && prev.id === id
+          ? {
+              ...prev,
+              pdfUrl: saved.pdfUrl,
+              compiledAt: saved.compiledAt,
+              lastCompileOk: true,
+            }
+          : prev,
       )
       setResumes((prev) =>
         prev.map((item) =>
-          item.id === resume.id ? { ...item, lastCompileOk: false } : item,
+          item.id === id
+            ? {
+                ...item,
+                compiledAt: saved.compiledAt,
+                lastCompileOk: true,
+              }
+            : item,
         ),
       )
+      flash('PDF compiled')
     } finally {
       compilingRef.current = false
       setCompiling(false)
     }
-  }, [resume, selectedId, doc, title, persist, flash])
+  }, [resume, selectedId, doc, title, persist, markCompileFailed, flash])
 
   const actionsRef = useRef({
     save: () => {},
@@ -501,9 +499,6 @@ export default function App() {
         onSelect={selectResume}
         onNew={openNew}
         onImport={() => fileInputRef.current?.click()}
-        health={health}
-        checkingHealth={checkingHealth}
-        onRecheck={() => void checkHealth()}
         open={sidebarOpen}
         onClose={() => setSidebarOpen(false)}
         drive={drive}
@@ -531,8 +526,9 @@ export default function App() {
             </div>
             <h1>Your LaTeX resume workspace</h1>
             <p>
-              Write in LaTeX and compile to PDF locally. Connect Google Drive to save your
-              resumes across sessions; otherwise documents stay in this session only.
+              Write in LaTeX and compile to PDF right in your browser. Connect Google Drive
+              to save your resumes across sessions; otherwise documents stay in this session
+              only.
             </p>
             <button className="primary-btn large" onClick={openNew}>
               <Plus size={16} />
@@ -547,15 +543,6 @@ export default function App() {
             <span className="empty-hint">
               Tip: press <kbd>⌘</kbd> + <kbd>↵</kbd> to compile from the editor.
             </span>
-            {health && !health.available && (
-              <div className="engine-banner inline">
-                <AlertTriangle size={15} />
-                <span>{health.message}</span>
-                <button className="link-btn" onClick={() => void checkHealth()}>
-                  Recheck
-                </button>
-              </div>
-            )}
           </div>
         )}
 
@@ -682,19 +669,6 @@ export default function App() {
                 </button>
               </div>
             </header>
-
-            {health && !health.available && (
-              <div className="engine-banner">
-                <AlertTriangle size={15} />
-                <span>
-                  No LaTeX engine detected. Install Tectonic with{' '}
-                  <code>brew install tectonic</code> to compile PDFs.
-                </span>
-                <button className="link-btn" onClick={() => void checkHealth()}>
-                  Recheck
-                </button>
-              </div>
-            )}
 
             <div className={`workspace mode-${viewMode}`}>
               <section className="editor-pane">
