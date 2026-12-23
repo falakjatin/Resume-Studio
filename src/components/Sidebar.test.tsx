@@ -158,15 +158,20 @@ describe('Sidebar', () => {
     expect(props.onClose).toHaveBeenCalled()
   })
 
-  it('offers to connect Google Drive when available', () => {
+  it('offers to connect Google Drive when available', async () => {
+    const user = userEvent.setup()
+    const onConnectDrive = vi.fn()
     renderSidebar({
       drive: { available: true, connected: false, folderName: null },
+      onConnectDrive,
     })
 
-    expect(
-      screen.getByRole('link', { name: /Connect Google Drive/ }),
-    ).toHaveAttribute('href', '/api/drive/connect')
+    const link = screen.getByRole('link', { name: /Connect Google Drive/ })
+    expect(link).toHaveAttribute('href', '/api/drive/connect')
     expect(screen.getByText(/In-session only/)).toBeInTheDocument()
+
+    await user.click(link)
+    expect(onConnectDrive).toHaveBeenCalled()
   })
 
   it('shows a connected Drive and disconnects it', async () => {

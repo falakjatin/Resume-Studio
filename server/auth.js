@@ -1,12 +1,14 @@
 import crypto from 'node:crypto'
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 
-import { DRIVE_SCOPE } from './drive.js'
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const ROOT = path.resolve(__dirname, '..')
+import {
+  API_ENDPOINTS,
+  DRIVE_SCOPE,
+  GOOGLE_AUTH_URL,
+  GOOGLE_TOKEN_URL,
+} from './endpoints.js'
+import { dataDir } from './paths.js'
 
 export const COOKIES = {
   state: 'resume_oauth_state',
@@ -15,15 +17,8 @@ export const COOKIES = {
 
 export const STATE_TTL_MS = 10 * 60 * 1000
 
-const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
-const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
-
 const secretCache = new Map()
 const pendingSecrets = new Map()
-
-function dataDir() {
-  return process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data')
-}
 
 export function isDriveConfigured() {
   return Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET)
@@ -158,7 +153,7 @@ export function requestOrigin(req) {
 
 export function googleRedirectUri(req) {
   if (process.env.GOOGLE_REDIRECT_URI) return process.env.GOOGLE_REDIRECT_URI
-  return `${requestOrigin(req)}/api/auth/google/callback`
+  return `${requestOrigin(req)}${API_ENDPOINTS.googleCallback}`
 }
 
 export function buildGoogleAuthUrl(req, state) {

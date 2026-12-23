@@ -2,7 +2,10 @@ import express from 'express'
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
 
-import { LOCAL_OWNER, pdfPath, ROOT } from './store.js'
+import { pdfPath } from './store.js'
+import { ROOT } from './paths.js'
+import { LOCAL_OWNER } from './resumeUtils.js'
+import { API_ENDPOINTS, API_PREFIX, resumePdfEndpoint } from './endpoints.js'
 import * as sessionStore from './sessionStore.js'
 import { TEMPLATES, getTemplate } from './templates.js'
 import * as driveStore from './driveStore.js'
@@ -50,9 +53,10 @@ function clearCookie(res, req, name, cookiePath) {
 
 export function createApp() {
   const app = express()
+  app.disable('x-powered-by')
   app.use(express.json({ limit: '2mb' }))
 
-  app.get('/api/auth/google/callback', wrap(async (req, res) => {
+  app.get(API_ENDPOINTS.googleCallback, wrap(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store')
     if (!isDriveConfigured()) {
       return driveErrorRedirect(res, 'Google Drive is not configured.')
@@ -60,8 +64,8 @@ export function createApp() {
 
     const cookies = parseCookies(req.headers.cookie)
     const driveIntent = cookies[COOKIES.driveIntent] === '1'
-    clearCookie(res, req, COOKIES.state, '/api/auth')
-    clearCookie(res, req, COOKIES.driveIntent, '/api/auth')
+    clearCookie(res, req, COOKIES.state, API_ENDPOINTS.auth)
+    clearCookie(res, req, COOKIES.driveIntent, API_ENDPOINTS.auth)
 
     if (!driveIntent) {
       return res.redirect(302, '/')
@@ -109,9 +113,9 @@ export function createApp() {
     next()
   })
 
-  app.use('/api/drive', attachStorage)
+  app.use(API_ENDPOINTS.drive, attachStorage)
 
-  app.get('/api/drive/status', wrap(async (_req, res) => {
+  app.get(API_ENDPOINTS.driveStatus, wrap(async (_req, res) => {
     res.json({
       available: isDriveConfigured(),
       connected: res.locals.drive,
@@ -119,7 +123,7 @@ export function createApp() {
     })
   }))
 
-  app.get('/api/drive/connect', wrap(async (req, res) => {
+  app.get(API_ENDPOINTS.driveConnect, wrap(async (req, res) => {
     if (!isDriveConfigured()) {
       return res.redirect(302, '/?drive_error=Google+Drive+is+not+configured.')
     }
@@ -127,7 +131,7 @@ export function createApp() {
     const { state, signed } = await createOAuthState()
     const cookieOptions = {
       maxAge: STATE_TTL_MS,
-      path: '/api/auth',
+      path: API_ENDPOINTS.auth,
       secure: isSecureRequest(req),
     }
     res.append('Set-Cookie', serializeCookie(COOKIES.state, signed, cookieOptions))
@@ -135,7 +139,7 @@ export function createApp() {
     res.redirect(302, buildGoogleAuthUrl(req, state))
   }))
 
-  app.post('/api/drive/disconnect', wrap(async (req, res) => {
+  app.post(API_ENDPOINTS.driveDisconnect, wrap(async (req, res) => {
     if (res.locals.drive) {
       await driveStore.copyDriveResumesToSession(res.locals.owner).catch((err) => {
         console.error('Could not copy Drive documents into the session:', err)
@@ -145,17 +149,17 @@ export function createApp() {
     res.json({ ok: true })
   }))
 
-  app.get('/api/templates', (_req, res) => {
+  app.get(API_ENDPOINTS.templates, (_req, res) => {
     res.json({ templates: TEMPLATES })
   })
 
-  app.use('/api/resumes', attachStorage)
+  app.use(API_ENDPOINTS.resumes, attachStorage)
 
-  app.get('/api/resumes', wrap(async (_req, res) => {
+  app.get(API_ENDPOINTS.resumes, wrap(async (_req, res) => {
     res.json({ resumes: await res.locals.backend.listResumes(res.locals.owner) })
   }))
 
-  app.post('/api/resumes', wrap(async (req, res) => {
+  app.post(API_ENDPOINTS.resumes, wrap(async (req, res) => {
     const { title, templateId, content } = req.body ?? {}
     const template = getTemplate(templateId) ?? getTemplate('classic')
 
@@ -172,13 +176,13 @@ export function createApp() {
     res.status(201).json({ resume })
   }))
 
-  app.get('/api/resumes/:id', wrap(async (req, res) => {
+  app.get(API_ENDPOINTS.resumeById, wrap(async (req, res) => {
     const resume = await res.locals.backend.getResume(req.params.id, res.locals.owner)
     if (!resume) return res.status(404).json({ error: 'Resume not found.' })
     res.json({ resume })
   }))
 
-  app.put('/api/resumes/:id', wrap(async (req, res) => {
+  app.put(API_ENDPOINTS.resumeById, wrap(async (req, res) => {
     const { title, content } = req.body ?? {}
     if (typeof content === 'string' && content.length > MAX_CONTENT) {
       return res.status(413).json({ error: 'Document is too large.' })
@@ -192,20 +196,20 @@ export function createApp() {
     res.json({ resume })
   }))
 
-  app.delete('/api/resumes/:id', wrap(async (req, res) => {
+  app.delete(API_ENDPOINTS.resumeById, wrap(async (req, res) => {
     const removed = await res.locals.backend.deleteResume(req.params.id, res.locals.owner)
     if (!removed) return res.status(404).json({ error: 'Resume not found.' })
     res.json({ ok: true })
   }))
 
-  app.post('/api/resumes/:id/duplicate', wrap(async (req, res) => {
+  app.post(API_ENDPOINTS.resumeDuplicate, wrap(async (req, res) => {
     const resume = await res.locals.backend.duplicateResume(req.params.id, res.locals.owner)
     if (!resume) return res.status(404).json({ error: 'Resume not found.' })
     res.status(201).json({ resume })
   }))
 
   app.put(
-    '/api/resumes/:id/pdf',
+    API_ENDPOINTS.resumePdf,
     express.raw({ type: 'application/pdf', limit: MAX_PDF }),
     wrap(async (req, res) => {
       const resume = await res.locals.backend.getResume(req.params.id, res.locals.owner)
@@ -242,12 +246,12 @@ export function createApp() {
         ok: true,
         engine: 'busytex',
         compiledAt: updated.compiledAt,
-        pdfUrl: `/api/resumes/${resume.id}/pdf?v=${encodeURIComponent(updated.compiledAt)}`,
+        pdfUrl: `${resumePdfEndpoint(resume.id)}?v=${encodeURIComponent(updated.compiledAt)}`,
       })
     }),
   )
 
-  app.post('/api/resumes/:id/compile-failure', wrap(async (req, res) => {
+  app.post(API_ENDPOINTS.resumeCompileFailure, wrap(async (req, res) => {
     const updated = await res.locals.backend.markCompiled(
       req.params.id,
       false,
@@ -257,7 +261,7 @@ export function createApp() {
     res.json({ ok: true })
   }))
 
-  app.get('/api/resumes/:id/pdf', wrap(async (req, res) => {
+  app.get(API_ENDPOINTS.resumePdf, wrap(async (req, res) => {
     const resume = await res.locals.backend.getResume(req.params.id, res.locals.owner)
     if (!resume) return res.status(404).json({ error: 'Resume not found.' })
 
@@ -286,9 +290,33 @@ export function createApp() {
 
   if (process.env.NODE_ENV === 'production') {
     const dist = path.join(ROOT, 'dist')
-    app.use(express.static(dist))
+    const publicDir = path.join(ROOT, 'public')
+
+    // Compiler assets are served from public/ so builds never copy ~485 MB.
+    app.use(
+      '/core',
+      express.static(path.join(publicDir, 'core'), {
+        immutable: true,
+        maxAge: '1y',
+      }),
+    )
+    app.get('/favicon.svg', (_req, res) => {
+      res.setHeader('Cache-Control', 'public, max-age=86400')
+      res.sendFile(path.join(publicDir, 'favicon.svg'))
+    })
+    app.use(
+      express.static(dist, {
+        index: false,
+        setHeaders(res, filePath) {
+          if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader('Cache-Control', 'public, max-age=31536000, immutable')
+          }
+        },
+      }),
+    )
     app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api/')) return next()
+      if (req.path.startsWith(`${API_PREFIX}/`) || req.path.startsWith('/core/')) return next()
+      res.setHeader('Cache-Control', 'no-cache')
       res.sendFile(path.join(dist, 'index.html'))
     })
   }

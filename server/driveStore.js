@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
 
@@ -13,14 +12,19 @@ import {
 } from './drive.js'
 import { pdfPath } from './store.js'
 import * as sessionStore from './sessionStore.js'
+import {
+  applyResumePatch,
+  createResumeRecord,
+  duplicateResumeInput,
+  isValidResumeId,
+  normalizeOwner,
+  publicResume,
+  resumeSummary,
+  sortResumeSummaries,
+} from './resumeUtils.js'
 
 const JSON_MIME = 'application/json'
 const PDF_MIME = 'application/pdf'
-const ID_RE = /^[a-f0-9-]{36}$/i
-
-function normalizeOwner(owner) {
-  return typeof owner === 'string' && owner.trim() ? owner : 'local'
-}
 
 function resumeFileName(id) {
   return `${id}.json`
@@ -28,17 +32,6 @@ function resumeFileName(id) {
 
 function pdfFileName(id) {
   return `${id}.pdf`
-}
-
-function publicSummary(resume) {
-  return {
-    id: resume.id,
-    title: resume.title,
-    createdAt: resume.createdAt,
-    updatedAt: resume.updatedAt,
-    compiledAt: resume.compiledAt ?? null,
-    lastCompileOk: resume.lastCompileOk ?? null,
-  }
 }
 
 async function readResumeFile(owner, folderId, file) {
@@ -52,7 +45,7 @@ async function readResumeFile(owner, folderId, file) {
 }
 
 async function loadResume(owner, folderId, id) {
-  if (!ID_RE.test(id)) return null
+  if (!isValidResumeId(id)) return null
   const file = await findDriveFile(owner, folderId, resumeFileName(id))
   return readResumeFile(owner, folderId, file)
 }
@@ -84,40 +77,21 @@ export async function listResumes(owner) {
   const resumes = await Promise.all(
     jsonFiles.map(async (file) => {
       const resume = await readResumeFile(owner, folderId, file)
-      return resume && typeof resume.id === 'string' ? publicSummary(resume) : null
+      return resume && typeof resume.id === 'string' ? resumeSummary(resume) : null
     }),
   )
 
-  return resumes
-    .filter(Boolean)
-    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  return sortResumeSummaries(resumes.filter(Boolean))
 }
 
 export async function getResume(id, owner) {
   const folderId = await ensureDriveFolder(owner)
   const resume = await loadResume(owner, folderId, id)
-  if (!resume) return null
-
-  const { owner: _owner, ...rest } = resume
-  return {
-    ...rest,
-    pdfUrl: resume.compiledAt ? `/api/resumes/${resume.id}/pdf` : null,
-  }
+  return resume ? publicResume(resume) : null
 }
 
 export async function createResume({ title, content, owner }) {
-  const now = new Date().toISOString()
-  const resume = {
-    id: randomUUID(),
-    owner: normalizeOwner(owner),
-    title: title?.trim().slice(0, 120) || 'Untitled Resume',
-    content: content ?? '',
-    createdAt: now,
-    updatedAt: now,
-    compiledAt: null,
-    lastCompileOk: null,
-  }
-
+  const resume = createResumeRecord({ title, content, owner })
   const folderId = await ensureDriveFolder(owner)
   await saveResume(owner, folderId, resume)
   return getResume(resume.id, owner)
@@ -125,26 +99,20 @@ export async function createResume({ title, content, owner }) {
 
 export async function updateResume(id, patch, owner) {
   const folderId = await ensureDriveFolder(owner)
-  if (!ID_RE.test(id)) return null
+  if (!isValidResumeId(id)) return null
 
   const file = await findDriveFile(owner, folderId, resumeFileName(id))
   const resume = await readResumeFile(owner, folderId, file)
   if (!resume) return null
 
-  if (typeof patch.title === 'string') {
-    resume.title = patch.title.trim().slice(0, 120) || 'Untitled Resume'
-  }
-  if (typeof patch.content === 'string') {
-    resume.content = patch.content
-  }
-  resume.updatedAt = new Date().toISOString()
+  applyResumePatch(resume, patch)
   await saveResume(owner, folderId, resume, file)
   return getResume(id, owner)
 }
 
 export async function markCompiled(id, ok, owner) {
   const folderId = await ensureDriveFolder(owner)
-  if (!ID_RE.test(id)) return null
+  if (!isValidResumeId(id)) return null
 
   const file = await findDriveFile(owner, folderId, resumeFileName(id))
   const resume = await readResumeFile(owner, folderId, file)
@@ -158,7 +126,7 @@ export async function markCompiled(id, ok, owner) {
 
 export async function deleteResume(id, owner) {
   const folderId = await ensureDriveFolder(owner)
-  if (!ID_RE.test(id)) return false
+  if (!isValidResumeId(id)) return false
 
   const [resumeFile, pdfFile] = await Promise.all([
     findDriveFile(owner, folderId, resumeFileName(id)),
@@ -166,8 +134,10 @@ export async function deleteResume(id, owner) {
   ])
   if (!resumeFile) return false
 
-  await deleteDriveFile(owner, resumeFile.id)
-  if (pdfFile) await deleteDriveFile(owner, pdfFile.id)
+  await Promise.all([
+    deleteDriveFile(owner, resumeFile.id),
+    pdfFile ? deleteDriveFile(owner, pdfFile.id) : null,
+  ])
   return true
 }
 
@@ -176,11 +146,7 @@ export async function duplicateResume(id, owner) {
   const resume = await loadResume(owner, folderId, id)
   if (!resume) return null
 
-  return createResume({
-    owner: normalizeOwner(owner),
-    title: `${resume.title} (copy)`.slice(0, 120),
-    content: resume.content,
-  })
+  return createResume(duplicateResumeInput(resume, owner))
 }
 
 export async function uploadPdf(owner, id, localPath) {

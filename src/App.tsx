@@ -29,6 +29,7 @@ import { Editor } from './components/Editor'
 import { Sidebar } from './components/Sidebar'
 import { Preview, type CompileError } from './components/Preview'
 import { NewResumeModal } from './components/NewResumeModal'
+import { DriveConnectModal } from './components/DriveConnectModal'
 import { slugify } from './utils'
 
 type ViewMode = 'split' | 'editor' | 'preview'
@@ -75,6 +76,7 @@ export default function App() {
   const [sidebarOpen, setSidebarOpen] = useState(false)
 
   const [modalOpen, setModalOpen] = useState(false)
+  const [driveConsentOpen, setDriveConsentOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
 
@@ -325,8 +327,18 @@ export default function App() {
     compile: () => {
       void compile()
     },
-    enabled: !modalOpen,
+    enabled: !modalOpen && !driveConsentOpen,
   }
+
+  const handleCompileClick = useCallback(() => {
+    void actionsRef.current.compile()
+  }, [])
+
+  const handleSave = useCallback(() => {
+    void actionsRef.current.save()
+  }, [])
+
+  const dismissCompileError = useCallback(() => setCompileError(null), [])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -469,10 +481,21 @@ export default function App() {
     [flash],
   )
 
-  const openNew = () => {
+  const openNew = useCallback(() => {
     setCreateError(null)
     setModalOpen(true)
-  }
+  }, [])
+
+  const closeSidebar = useCallback(() => setSidebarOpen(false), [])
+  const openImport = useCallback(() => fileInputRef.current?.click(), [])
+  const disconnectDrive = useCallback(() => {
+    void handleDisconnectDrive()
+  }, [handleDisconnectDrive])
+  const openDriveConsent = useCallback(() => {
+    setSidebarOpen(false)
+    setDriveConsentOpen(true)
+  }, [])
+  const closeDriveConsent = useCallback(() => setDriveConsentOpen(false), [])
 
   const showDocument = Boolean(selectedId) && Boolean(resume) && resume?.id === selectedId && !loadError
 
@@ -498,12 +521,13 @@ export default function App() {
         onQueryChange={setQuery}
         onSelect={selectResume}
         onNew={openNew}
-        onImport={() => fileInputRef.current?.click()}
+        onImport={openImport}
         open={sidebarOpen}
-        onClose={() => setSidebarOpen(false)}
+        onClose={closeSidebar}
         drive={drive}
         driveBusy={driveBusy}
-        onDisconnectDrive={() => void handleDisconnectDrive()}
+        onConnectDrive={openDriveConsent}
+        onDisconnectDrive={disconnectDrive}
       />
 
       <main className="main">
@@ -535,7 +559,14 @@ export default function App() {
               Create your first document
             </button>
             {drive?.available && !drive.connected && (
-              <a className="empty-drive-link" href="/api/drive/connect">
+              <a
+                className="empty-drive-link"
+                href="/api/drive/connect"
+                onClick={(event) => {
+                  event.preventDefault()
+                  openDriveConsent()
+                }}
+              >
                 <HardDrive size={14} />
                 Connect Google Drive to save permanently
               </a>
@@ -656,7 +687,7 @@ export default function App() {
                 </button>
                 <button
                   className="compile-btn"
-                  onClick={() => void compile()}
+                  onClick={handleCompileClick}
                   disabled={compiling}
                 >
                   {compiling ? (
@@ -688,8 +719,8 @@ export default function App() {
                     key={resume.id}
                     value={doc}
                     onChange={setDoc}
-                    onSave={() => void persist()}
-                    onCompile={() => void compile()}
+                    onSave={handleSave}
+                    onCompile={handleCompileClick}
                   />
                 </div>
               </section>
@@ -698,8 +729,8 @@ export default function App() {
                 resume={resume}
                 compiling={compiling}
                 compileError={compileError}
-                onCompile={() => void compile()}
-                onDismissError={() => setCompileError(null)}
+                onCompile={handleCompileClick}
+                onDismissError={dismissCompileError}
               />
             </div>
           </>
@@ -714,6 +745,8 @@ export default function App() {
         onClose={() => setModalOpen(false)}
         onCreate={(input) => void handleCreate(input)}
       />
+
+      <DriveConnectModal open={driveConsentOpen} onClose={closeDriveConsent} />
 
       <input
         ref={fileInputRef}

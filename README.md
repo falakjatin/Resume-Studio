@@ -54,7 +54,7 @@ npm run build
 npm start
 ```
 
-The production server serves the built frontend from `dist/` and the API on port `3001` by default.
+The production server serves the built frontend from `dist/`, the BusyTeX compiler assets directly from `public/core` (so builds stay under 1 MB), and the API on port `3001` by default.
 
 ## Environment Variables
 

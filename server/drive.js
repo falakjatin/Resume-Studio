@@ -1,18 +1,19 @@
 import crypto from 'node:crypto'
 import path from 'node:path'
 import { promises as fs } from 'node:fs'
-import { fileURLToPath } from 'node:url'
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url))
-const ROOT = path.resolve(__dirname, '..')
+import {
+  DRIVE_API_URL,
+  DRIVE_UPLOAD_URL,
+  GOOGLE_REVOKE_URL,
+  GOOGLE_TOKEN_URL,
+} from './endpoints.js'
+import { driveTokensDir } from './paths.js'
 
-const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
-const GOOGLE_REVOKE_URL = 'https://oauth2.googleapis.com/revoke'
-const DRIVE_API = 'https://www.googleapis.com/drive/v3'
-const DRIVE_UPLOAD = 'https://www.googleapis.com/upload/drive/v3'
 const FOLDER_MIME = 'application/vnd.google-apps.folder'
 
-export const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file'
+const tokenCache = new Map()
+
 export const DRIVE_FOLDER_NAME = 'Resume Studio'
 
 export class DriveError extends Error {
@@ -23,25 +24,24 @@ export class DriveError extends Error {
   }
 }
 
-function dataDir() {
-  return process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : path.join(ROOT, 'data')
-}
-
-function tokensDir() {
-  return path.join(dataDir(), 'drive-tokens')
-}
-
 function tokenFile(owner) {
   const hash = crypto.createHash('sha256').update(String(owner)).digest('hex')
-  return path.join(tokensDir(), `${hash}.json`)
+  return path.join(driveTokensDir(), `${hash}.json`)
 }
 
 async function readTokenRecord(owner) {
   if (!owner) return null
+  const file = tokenFile(owner)
+  if (tokenCache.has(file)) return tokenCache.get(file)
   try {
-    return JSON.parse(await fs.readFile(tokenFile(owner), 'utf8'))
+    const record = JSON.parse(await fs.readFile(file, 'utf8'))
+    tokenCache.set(file, record)
+    return record
   } catch (err) {
-    if (err.code === 'ENOENT') return null
+    if (err.code === 'ENOENT') {
+      tokenCache.delete(file)
+      return null
+    }
     throw err
   }
 }
@@ -49,9 +49,10 @@ async function readTokenRecord(owner) {
 async function writeTokenRecord(owner, record) {
   const target = tokenFile(owner)
   const tmp = `${target}.${crypto.randomUUID()}.tmp`
-  await fs.mkdir(tokensDir(), { recursive: true })
+  await fs.mkdir(driveTokensDir(), { recursive: true })
   await fs.writeFile(tmp, JSON.stringify(record, null, 2), { mode: 0o600 })
   await fs.rename(tmp, target)
+  tokenCache.set(target, record)
 }
 
 export async function isDriveConnected(owner) {
@@ -89,7 +90,9 @@ export async function saveDriveTokens(owner, tokens) {
 
 export async function clearDriveTokens(owner) {
   if (!owner) return
-  await fs.rm(tokenFile(owner), { force: true })
+  const file = tokenFile(owner)
+  tokenCache.delete(file)
+  await fs.rm(file, { force: true })
 }
 
 export async function revokeDriveTokens(owner) {
@@ -214,7 +217,7 @@ export async function ensureDriveFolder(owner) {
   ].join(' and ')
 
   const listUrl =
-    `${DRIVE_API}/files?q=${encodeURIComponent(query)}` +
+    `${DRIVE_API_URL}/files?q=${encodeURIComponent(query)}` +
     '&fields=files(id,name)&pageSize=10&spaces=drive'
   const listed = await jsonOrThrow(
     await driveFetch(owner, listUrl),
@@ -224,7 +227,7 @@ export async function ensureDriveFolder(owner) {
   let folderId = listed.files?.[0]?.id
   if (!folderId) {
     const created = await jsonOrThrow(
-      await driveFetch(owner, `${DRIVE_API}/files?fields=id,name`, {
+      await driveFetch(owner, `${DRIVE_API_URL}/files?fields=id,name`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ name: DRIVE_FOLDER_NAME, mimeType: FOLDER_MIME, parents: ['root'] }),
@@ -252,7 +255,7 @@ export async function listDriveFiles(owner, folderId) {
     if (pageToken) params.set('pageToken', pageToken)
 
     const data = await jsonOrThrow(
-      await driveFetch(owner, `${DRIVE_API}/files?${params.toString()}`),
+      await driveFetch(owner, `${DRIVE_API_URL}/files?${params.toString()}`),
       'Could not list your Drive folder',
     )
     files.push(...(data.files ?? []))
@@ -276,7 +279,7 @@ export async function findDriveFile(owner, folderId, name) {
   })
 
   const data = await jsonOrThrow(
-    await driveFetch(owner, `${DRIVE_API}/files?${params.toString()}`),
+    await driveFetch(owner, `${DRIVE_API_URL}/files?${params.toString()}`),
     'Could not look up that file in your Drive',
   )
   return data.files?.[0] ?? null
@@ -301,7 +304,7 @@ export async function createDriveFile(owner, { name, mimeType, parents, content 
   return jsonOrThrow(
     await driveFetch(
       owner,
-      `${DRIVE_UPLOAD}/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime,size`,
+      `${DRIVE_UPLOAD_URL}/files?uploadType=multipart&fields=id,name,mimeType,modifiedTime,size`,
       {
         method: 'POST',
         headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
@@ -316,7 +319,7 @@ export async function updateDriveFileContent(owner, fileId, { mimeType, content 
   return jsonOrThrow(
     await driveFetch(
       owner,
-      `${DRIVE_UPLOAD}/files/${encodeURIComponent(fileId)}?uploadType=media&fields=id,name,modifiedTime,size`,
+      `${DRIVE_UPLOAD_URL}/files/${encodeURIComponent(fileId)}?uploadType=media&fields=id,name,modifiedTime,size`,
       {
         method: 'PATCH',
         headers: { 'Content-Type': mimeType },
@@ -330,7 +333,7 @@ export async function updateDriveFileContent(owner, fileId, { mimeType, content 
 export async function downloadDriveFile(owner, fileId) {
   const response = await driveFetch(
     owner,
-    `${DRIVE_API}/files/${encodeURIComponent(fileId)}?alt=media`,
+    `${DRIVE_API_URL}/files/${encodeURIComponent(fileId)}?alt=media`,
   )
   if (!response.ok) {
     throw new DriveError(
@@ -343,7 +346,7 @@ export async function downloadDriveFile(owner, fileId) {
 export async function deleteDriveFile(owner, fileId) {
   const response = await driveFetch(
     owner,
-    `${DRIVE_API}/files/${encodeURIComponent(fileId)}`,
+    `${DRIVE_API_URL}/files/${encodeURIComponent(fileId)}`,
     { method: 'DELETE' },
   )
   if (!response.ok && response.status !== 404) {

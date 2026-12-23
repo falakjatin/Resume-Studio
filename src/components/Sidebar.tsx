@@ -8,6 +8,7 @@ import {
   Upload,
   X,
 } from 'lucide-react'
+import { memo } from 'react'
 import type { DriveStatus, ResumeSummary } from '../types'
 import { timeAgo } from '../utils'
 
@@ -23,6 +24,7 @@ interface SidebarProps {
   onClose: () => void
   drive?: DriveStatus | null
   driveBusy?: boolean
+  onConnectDrive?: () => void
   onDisconnectDrive?: () => void
 }
 
@@ -36,7 +38,7 @@ function CompileDot({ resume }: { resume: ResumeSummary }) {
   return <span className="dot dot-ok" title="Compiled successfully" />
 }
 
-export function Sidebar({
+export const Sidebar = memo(function Sidebar({
   resumes,
   selectedId,
   query,
@@ -48,6 +50,7 @@ export function Sidebar({
   onClose,
   drive,
   driveBusy = false,
+  onConnectDrive,
   onDisconnectDrive,
 }: SidebarProps) {
   const needle = query.trim().toLowerCase()
@@ -177,7 +180,15 @@ export function Sidebar({
                 )}
               </div>
             ) : (
-              <a className="drive-chip connect" href="/api/drive/connect">
+              <a
+                className="drive-chip connect"
+                href="/api/drive/connect"
+                onClick={(event) => {
+                  if (!onConnectDrive) return
+                  event.preventDefault()
+                  onConnectDrive()
+                }}
+              >
                 <span className="drive-icon">
                   <HardDrive size={15} />
                 </span>
@@ -200,4 +211,4 @@ export function Sidebar({
       </aside>
     </>
   )
-}
+})

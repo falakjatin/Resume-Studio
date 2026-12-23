@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import {
   AlertCircle,
   ExternalLink,
@@ -24,7 +24,7 @@ interface PreviewProps {
   onDismissError: () => void
 }
 
-export function Preview({
+export const Preview = memo(function Preview({
   resume,
   compiling,
   compileError,
@@ -133,4 +133,4 @@ export function Preview({
       </div>
     </section>
   )
-}
+})

@@ -16,7 +16,7 @@ import {
   serializeCookie,
   verifyOAuthState,
 } from './auth.js'
-import { DRIVE_SCOPE } from './drive.js'
+import { DRIVE_SCOPE } from './endpoints.js'
 
 const ENV = [
   'GOOGLE_CLIENT_ID',

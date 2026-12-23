@@ -1,4 +1,4 @@
-import { createWriteStream, existsSync } from 'node:fs'
+import { createWriteStream } from 'node:fs'
 import { mkdir, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { Readable } from 'node:stream'
@@ -76,18 +76,21 @@ async function download(name, size) {
   console.log(`  ✓ ${name} (${MB(size)})`)
 }
 
-if (existsSync(path.join(DEST, 'busytex.wasm'))) {
-  console.log('BusyTeX assets present in public/core/busytex')
+const allPresent = (
+  await Promise.all(FILES.map(([name, size]) => isComplete(path.join(DEST, name), size)))
+).every(Boolean)
+
+if (allPresent) {
+  console.log('BusyTeX assets ready')
 } else {
   console.log('Downloading BusyTeX browser assets (one-time, ~487 MB)...')
-}
-
-await mkdir(DEST, { recursive: true })
-try {
-  for (const [name, size] of FILES) {
-    await download(name, size)
+  await mkdir(DEST, { recursive: true })
+  try {
+    for (const [name, size] of FILES) {
+      await download(name, size)
+    }
+  } catch (err) {
+    console.error(`\n✗ ${err.message}`)
+    process.exitCode = 1
   }
-} catch (err) {
-  console.error(`\n✗ ${err.message}`)
-  process.exitCode = 1
 }

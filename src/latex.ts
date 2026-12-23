@@ -1,4 +1,4 @@
-import { BusyTexRunner, XeLatex } from 'texlyre-busytex'
+import type { XeLatex } from 'texlyre-busytex'
 
 import { BASIC_TEX_PACKAGES } from './busytex-packages'
 
@@ -54,6 +54,7 @@ async function getEngine() {
   if (!enginePromise) {
     enginePromise = (async () => {
       const base = assetBase()
+      const { BusyTexRunner, XeLatex } = await import('texlyre-busytex')
       const runner = new BusyTexRunner({
         busytexBasePath: base,
         catalogDataPackages: [

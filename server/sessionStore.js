@@ -1,16 +1,20 @@
-import { randomUUID } from 'node:crypto'
 import { promises as fs } from 'node:fs'
 
 import { pdfPath } from './store.js'
-
-const LOCAL_OWNER = 'local'
-const ID_RE = /^[a-f0-9-]{36}$/i
+import {
+  LOCAL_OWNER,
+  applyResumePatch,
+  createResumeRecord,
+  duplicateResumeInput,
+  importResumeRecord,
+  isValidResumeId,
+  normalizeOwner,
+  publicResume,
+  resumeSummary,
+  sortResumeSummaries,
+} from './resumeUtils.js'
 
 const sessions = new Map()
-
-function normalizeOwner(owner) {
-  return typeof owner === 'string' && owner.trim() ? owner : LOCAL_OWNER
-}
 
 function bucket(owner, create = true) {
   const key = normalizeOwner(owner)
@@ -22,76 +26,34 @@ function bucket(owner, create = true) {
   return resumes
 }
 
-function clone(value) {
-  return JSON.parse(JSON.stringify(value))
-}
-
-function publicSummary(resume) {
-  return {
-    id: resume.id,
-    title: resume.title,
-    createdAt: resume.createdAt,
-    updatedAt: resume.updatedAt,
-    compiledAt: resume.compiledAt ?? null,
-    lastCompileOk: resume.lastCompileOk ?? null,
-  }
-}
-
-function publicResume(resume) {
-  const { owner: _owner, ...rest } = clone(resume)
-  return {
-    ...rest,
-    pdfUrl: resume.compiledAt ? `/api/resumes/${resume.id}/pdf` : null,
-  }
-}
-
 export function listResumes(owner) {
   const resumes = bucket(owner, false)
   if (!resumes) return []
-  return [...resumes.values()]
-    .map(publicSummary)
-    .sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)))
+  return sortResumeSummaries([...resumes.values()].map(resumeSummary))
 }
 
 export function getResume(id, owner) {
-  if (!ID_RE.test(id)) return null
+  if (!isValidResumeId(id)) return null
   const resume = bucket(owner, false)?.get(id)
   return resume ? publicResume(resume) : null
 }
 
 export function createResume({ title, content, owner }) {
-  const now = new Date().toISOString()
-  const resume = {
-    id: randomUUID(),
-    owner: normalizeOwner(owner),
-    title: title?.trim().slice(0, 120) || 'Untitled Resume',
-    content: content ?? '',
-    createdAt: now,
-    updatedAt: now,
-    compiledAt: null,
-    lastCompileOk: null,
-  }
+  const resume = createResumeRecord({ title, content, owner })
   bucket(owner).set(resume.id, resume)
   return publicResume(resume)
 }
 
 export function updateResume(id, patch, owner) {
-  if (!ID_RE.test(id)) return null
+  if (!isValidResumeId(id)) return null
   const resume = bucket(owner, false)?.get(id)
   if (!resume) return null
-
-  if (typeof patch.title === 'string') {
-    resume.title = patch.title.trim().slice(0, 120) || 'Untitled Resume'
-  }
-  if (typeof patch.content === 'string') {
-    resume.content = patch.content
-  }
-  resume.updatedAt = new Date().toISOString()
+  applyResumePatch(resume, patch)
   return publicResume(resume)
 }
 
 export function markCompiled(id, ok, owner) {
-  if (!ID_RE.test(id)) return null
+  if (!isValidResumeId(id)) return null
   const resume = bucket(owner, false)?.get(id)
   if (!resume) return null
   resume.lastCompileOk = ok
@@ -100,7 +62,7 @@ export function markCompiled(id, ok, owner) {
 }
 
 export async function deleteResume(id, owner) {
-  if (!ID_RE.test(id)) return false
+  if (!isValidResumeId(id)) return false
   const resumes = bucket(owner, false)
   if (!resumes || !resumes.delete(id)) return false
   await fs.rm(pdfPath(id), { force: true }).catch(() => {})
@@ -110,33 +72,12 @@ export async function deleteResume(id, owner) {
 export function duplicateResume(id, owner) {
   const resume = getResume(id, owner)
   if (!resume) return null
-  return createResume({
-    owner: normalizeOwner(owner),
-    title: `${resume.title} (copy)`.slice(0, 120),
-    content: resume.content,
-  })
+  return createResume(duplicateResumeInput(resume, owner))
 }
 
 export async function importResume(record, owner) {
-  if (!record || typeof record.id !== 'string' || !ID_RE.test(record.id)) {
-    return null
-  }
-
-  const now = new Date().toISOString()
-  const resume = {
-    id: record.id,
-    owner: normalizeOwner(owner),
-    title:
-      typeof record.title === 'string' && record.title.trim()
-        ? record.title.trim().slice(0, 120)
-        : 'Untitled Resume',
-    content: typeof record.content === 'string' ? record.content : '',
-    createdAt: typeof record.createdAt === 'string' ? record.createdAt : now,
-    updatedAt: typeof record.updatedAt === 'string' ? record.updatedAt : now,
-    compiledAt: typeof record.compiledAt === 'string' ? record.compiledAt : null,
-    lastCompileOk:
-      typeof record.lastCompileOk === 'boolean' ? record.lastCompileOk : null,
-  }
+  const resume = importResumeRecord(record, owner)
+  if (!resume) return null
   bucket(owner).set(resume.id, resume)
   return publicResume(resume)
 }
@@ -151,7 +92,7 @@ export async function claimLocalSession(owner) {
   const resumes = bucket(target)
   let moved = 0
   for (const [id, resume] of local) {
-    resumes.set(id, { ...clone(resume), owner: target })
+    resumes.set(id, { ...resume, owner: target })
     moved += 1
   }
   sessions.delete(LOCAL_OWNER)
