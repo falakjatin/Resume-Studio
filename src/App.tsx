@@ -15,10 +15,11 @@ import {
   Plus,
   RefreshCw,
   Trash2,
+  Zap,
 } from 'lucide-react'
 
 import { api } from './api'
-import { compileLatex } from './latex'
+import { compileLatex, preloadLatexEngine } from './latex'
 import type {
   DriveStatus,
   Resume,
@@ -31,6 +32,7 @@ import { Preview, type CompileError } from './components/Preview'
 import { NewResumeModal } from './components/NewResumeModal'
 import { DriveConnectModal } from './components/DriveConnectModal'
 import { DisconnectDriveModal } from './components/DisconnectDriveModal'
+import { DeleteResumeModal } from './components/DeleteResumeModal'
 import { slugify } from './utils'
 
 type ViewMode = 'split' | 'editor' | 'preview'
@@ -41,6 +43,8 @@ const VIEW_MODES: { mode: ViewMode; label: string; icon: typeof Columns2 }[] = [
   { mode: 'editor', label: 'Editor only', icon: Code2 },
   { mode: 'preview', label: 'Preview only', icon: Eye },
 ]
+
+const AUTO_COMPILE_DELAY = 1200
 
 function summaryOf(resume: Resume): ResumeSummary {
   const { id, title, createdAt, updatedAt, compiledAt, lastCompileOk } = resume
@@ -66,6 +70,11 @@ export default function App() {
   const [saveError, setSaveError] = useState(false)
   const [compiling, setCompiling] = useState(false)
   const [compileError, setCompileError] = useState<CompileError | null>(null)
+  const [engineReady, setEngineReady] = useState(false)
+  const [autoCompile, setAutoCompile] = useState(() => {
+    const stored = localStorage.getItem('resume-studio:auto-compile')
+    return stored !== 'off'
+  })
 
   const [viewMode, setViewMode] = useState<ViewMode>(() => {
     const stored = localStorage.getItem('resume-studio:view')
@@ -79,6 +88,8 @@ export default function App() {
   const [modalOpen, setModalOpen] = useState(false)
   const [driveConsentOpen, setDriveConsentOpen] = useState(false)
   const [disconnectOpen, setDisconnectOpen] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; title: string } | null>(null)
+  const [deletingResume, setDeletingResume] = useState(false)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
 
@@ -86,6 +97,16 @@ export default function App() {
   const toastTimer = useRef<number | undefined>(undefined)
   const fileInputRef = useRef<HTMLInputElement>(null)
   const compilingRef = useRef(false)
+  const autoCompileRef = useRef(autoCompile)
+  autoCompileRef.current = autoCompile
+  const autoCompileTimer = useRef<number | undefined>(undefined)
+  const pendingAutoCompileRef = useRef(false)
+  const lastCompiledRef = useRef<{ id: string; source: string } | null>(null)
+  const docRef = useRef(doc)
+  docRef.current = doc
+  const selectedIdRef = useRef(selectedId)
+  selectedIdRef.current = selectedId
+  const compileRef = useRef<((options?: { auto?: boolean }) => Promise<void>) | null>(null)
 
   const flash = useCallback((message: string, tone: 'ok' | 'error' = 'ok') => {
     window.clearTimeout(toastTimer.current)
@@ -94,6 +115,49 @@ export default function App() {
   }, [])
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), [])
+
+  useEffect(() => {
+    let cancelled = false
+    const preload = preloadLatexEngine as typeof preloadLatexEngine | undefined
+    if (typeof preload !== 'function') {
+      setEngineReady(true)
+      return
+    }
+    preload()
+      .then(() => {
+        if (!cancelled) setEngineReady(true)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    localStorage.setItem('resume-studio:auto-compile', autoCompile ? 'on' : 'off')
+  }, [autoCompile])
+
+  useEffect(() => {
+    if (autoCompile) return
+    window.clearTimeout(autoCompileTimer.current)
+    autoCompileTimer.current = undefined
+    pendingAutoCompileRef.current = false
+  }, [autoCompile])
+
+  useEffect(() => {
+    window.clearTimeout(autoCompileTimer.current)
+    autoCompileTimer.current = undefined
+    pendingAutoCompileRef.current = false
+  }, [selectedId])
+
+  useEffect(
+    () => () => {
+      window.clearTimeout(autoCompileTimer.current)
+      autoCompileTimer.current = undefined
+      pendingAutoCompileRef.current = false
+    },
+    [],
+  )
 
   useEffect(() => {
     const url = new URL(window.location.href)
@@ -173,6 +237,9 @@ export default function App() {
         setTitle(loaded.title)
         setSaveError(false)
         setCompileError(null)
+        lastCompiledRef.current = loaded.compiledAt
+          ? { id: loaded.id, source: loaded.content }
+          : null
         setLoadingResume(false)
       })
       .catch((err: unknown) => {
@@ -240,77 +307,128 @@ export default function App() {
     await api.markCompileFailed(id).catch(() => {})
   }, [])
 
-  const compile = useCallback(async () => {
-    if (!resume || resume.id !== selectedId || compilingRef.current) return
-    compilingRef.current = true
-    const id = resume.id
-
-    try {
-      if (doc !== resume.content || title !== resume.title) {
-        const saved = await persist()
-        if (!saved) return
+  const compile = useCallback(
+    async (options?: { auto?: boolean }) => {
+      const auto = options?.auto === true
+      if (!resume || resume.id !== selectedId) return
+      if (auto) {
+        if (!autoCompileRef.current || !doc.trim()) return
+        const last = lastCompiledRef.current
+        if (last && last.id === resume.id && last.source === doc) return
       }
+      if (compilingRef.current) {
+        if (auto) pendingAutoCompileRef.current = true
+        return
+      }
+      compilingRef.current = true
+      const id = resume.id
+      const source = doc
+      const needsSave = doc !== resume.content || title !== resume.title
+      const savePromise = needsSave ? persist() : null
+      const isStaleAuto = () =>
+        auto && (docRef.current !== source || selectedIdRef.current !== id)
 
-      setCompiling(true)
-      setCompileError(null)
-
-      let result
       try {
-        result = await compileLatex(doc)
-      } catch (err) {
-        setCompileError({
-          error: err instanceof Error ? err.message : 'LaTeX compilation failed.',
-          log: '',
-        })
-        await markCompileFailed(id)
-        return
-      }
+        setCompiling(true)
+        setCompileError(null)
 
-      if (!result.ok) {
-        setCompileError({ error: result.error, log: result.log })
-        await markCompileFailed(id)
-        return
-      }
+        let result
+        try {
+          result = await compileLatex(source)
+        } catch (err) {
+          if (isStaleAuto()) return
+          setCompileError({
+            error: err instanceof Error ? err.message : 'LaTeX compilation failed.',
+            log: '',
+          })
+          await markCompileFailed(id)
+          return
+        }
 
-      let saved
-      try {
-        saved = await api.savePdf(id, result.pdf)
-      } catch (err) {
-        setCompileError({
-          error: err instanceof Error ? err.message : 'Could not save the compiled PDF.',
-          log: '',
-        })
-        await markCompileFailed(id)
-        return
-      }
+        if (isStaleAuto()) return
 
-      setResume((prev) =>
-        prev && prev.id === id
-          ? {
-              ...prev,
-              pdfUrl: saved.pdfUrl,
-              compiledAt: saved.compiledAt,
-              lastCompileOk: true,
-            }
-          : prev,
-      )
-      setResumes((prev) =>
-        prev.map((item) =>
-          item.id === id
+        if (!result.ok) {
+          setCompileError({ error: result.error, log: result.log })
+          await markCompileFailed(id)
+          return
+        }
+
+        if (savePromise) {
+          const savedDoc = await savePromise
+          if (!savedDoc) return
+        }
+
+        if (isStaleAuto()) return
+
+        let saved
+        try {
+          saved = await api.savePdf(id, result.pdf)
+        } catch (err) {
+          setCompileError({
+            error: err instanceof Error ? err.message : 'Could not save the compiled PDF.',
+            log: '',
+          })
+          await markCompileFailed(id)
+          return
+        }
+
+        lastCompiledRef.current = { id, source }
+        setResume((prev) =>
+          prev && prev.id === id
             ? {
-                ...item,
+                ...prev,
+                pdfUrl: saved.pdfUrl,
                 compiledAt: saved.compiledAt,
                 lastCompileOk: true,
               }
-            : item,
-        ),
-      )
-      flash('PDF compiled')
-    } finally {
-      compilingRef.current = false
-      setCompiling(false)
-    }
-  }, [resume, selectedId, doc, title, persist, markCompileFailed, flash])
+            : prev,
+        )
+        setResumes((prev) =>
+          prev.map((item) =>
+            item.id === id
+              ? {
+                  ...item,
+                  compiledAt: saved.compiledAt,
+                  lastCompileOk: true,
+                }
+              : item,
+          ),
+        )
+        if (!auto) flash('PDF compiled')
+      } finally {
+        compilingRef.current = false
+        setCompiling(false)
+        if (pendingAutoCompileRef.current) {
+          pendingAutoCompileRef.current = false
+          if (docRef.current !== source) {
+            void compileRef.current?.({ auto: true })
+          }
+        }
+      }
+    },
+    [resume, selectedId, doc, title, persist, markCompileFailed, flash],
+  )
+
+  compileRef.current = compile
+
+  const scheduleAutoCompile = useCallback(() => {
+    window.clearTimeout(autoCompileTimer.current)
+    if (!autoCompileRef.current) return
+    autoCompileTimer.current = window.setTimeout(() => {
+      autoCompileTimer.current = undefined
+      void compileRef.current?.({ auto: true })
+    }, AUTO_COMPILE_DELAY)
+  }, [])
+
+  const handleDocChange = useCallback(
+    (value: string) => {
+      if (value === docRef.current) return
+      docRef.current = value
+      setDoc(value)
+      scheduleAutoCompile()
+    },
+    [scheduleAutoCompile],
+  )
 
   const actionsRef = useRef({
     save: () => {},
@@ -324,7 +442,7 @@ export default function App() {
     compile: () => {
       void compile()
     },
-    enabled: !modalOpen && !driveConsentOpen && !disconnectOpen,
+    enabled: !modalOpen && !driveConsentOpen && !disconnectOpen && !deleteTarget,
   }
 
   const handleCompileClick = useCallback(() => {
@@ -423,21 +541,59 @@ export default function App() {
     }
   }, [resume, doc, title, persist, flash])
 
-  const handleDelete = useCallback(async () => {
-    if (!resume) return
-    if (!window.confirm(`Delete “${resume.title}”? This cannot be undone.`)) return
+  const requestDelete = useCallback((target: { id: string; title: string }) => {
+    setDeleteTarget(target)
+  }, [])
+
+  const closeDeleteModal = useCallback(() => {
+    setDeleteTarget(null)
+  }, [])
+
+  const confirmDeleteResume = useCallback(async () => {
+    if (!deleteTarget) return
+    setDeletingResume(true)
     try {
-      await api.deleteResume(resume.id)
-      const remaining = resumes.filter((item) => item.id !== resume.id)
+      await api.deleteResume(deleteTarget.id)
+      const remaining = resumes.filter((item) => item.id !== deleteTarget.id)
       setResumes(remaining)
-      if (selectedId === resume.id) {
+      if (selectedId === deleteTarget.id) {
         setSelectedId(remaining[0]?.id ?? null)
       }
       flash('Document deleted')
+      setDeleteTarget(null)
     } catch (err) {
       flash(err instanceof Error ? err.message : 'Could not delete.', 'error')
+    } finally {
+      setDeletingResume(false)
     }
-  }, [resume, resumes, selectedId, flash])
+  }, [deleteTarget, resumes, selectedId, flash])
+
+  const handleDelete = useCallback(async () => {
+    if (!resume) return
+    requestDelete(resume)
+  }, [resume, requestDelete])
+
+  const handleDeleteFromSidebar = useCallback(
+    (target: ResumeSummary) => {
+      requestDelete(target)
+    },
+    [requestDelete],
+  )
+
+  const handleDownloadFromSidebar = useCallback(
+    (target: ResumeSummary) => {
+      if (!target.compiledAt) return
+      const anchor = document.createElement('a')
+      anchor.href = `/api/resumes/${encodeURIComponent(target.id)}/pdf?v=${encodeURIComponent(
+        target.compiledAt,
+      )}`
+      anchor.download = `${slugify(target.title)}.pdf`
+      document.body.appendChild(anchor)
+      anchor.click()
+      anchor.remove()
+    },
+    [],
+  )
 
   const handleDownload = useCallback(() => {
     if (!resume?.pdfUrl) return
@@ -521,6 +677,8 @@ export default function App() {
         onSelect={selectResume}
         onNew={openNew}
         onImport={openImport}
+        onDeleteResume={handleDeleteFromSidebar}
+        onDownloadResume={handleDownloadFromSidebar}
         open={sidebarOpen}
         onClose={closeSidebar}
         drive={drive}
@@ -685,6 +843,16 @@ export default function App() {
                   <Trash2 size={16} />
                 </button>
                 <button
+                  type="button"
+                  className={`auto-compile-btn${autoCompile ? ' active' : ''}`}
+                  onClick={() => setAutoCompile((value) => !value)}
+                  aria-pressed={autoCompile}
+                  title="Auto-compile"
+                >
+                  <Zap size={14} />
+                  Auto
+                </button>
+                <button
                   className="compile-btn"
                   onClick={handleCompileClick}
                   disabled={compiling}
@@ -717,7 +885,7 @@ export default function App() {
                   <Editor
                     key={resume.id}
                     value={doc}
-                    onChange={setDoc}
+                    onChange={handleDocChange}
                     onSave={handleSave}
                     onCompile={handleCompileClick}
                   />
@@ -727,6 +895,7 @@ export default function App() {
               <Preview
                 resume={resume}
                 compiling={compiling}
+                engineReady={engineReady}
                 compileError={compileError}
                 onCompile={handleCompileClick}
                 onDismissError={dismissCompileError}
@@ -752,6 +921,14 @@ export default function App() {
         busy={driveBusy}
         onClose={closeDisconnect}
         onConfirm={() => void confirmDisconnectDrive()}
+      />
+
+      <DeleteResumeModal
+        open={Boolean(deleteTarget)}
+        title={deleteTarget?.title ?? ''}
+        busy={deletingResume}
+        onClose={closeDeleteModal}
+        onConfirm={() => void confirmDeleteResume()}
       />
 
       <input

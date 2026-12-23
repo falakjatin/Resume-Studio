@@ -1,14 +1,17 @@
 import {
+  Download,
   FileText,
   HardDrive,
   Loader2,
+  MoreHorizontal,
   Plus,
   Search,
+  Trash2,
   Unplug,
   Upload,
   X,
 } from 'lucide-react'
-import { memo } from 'react'
+import { memo, useEffect, useState } from 'react'
 import type { DriveStatus, ResumeSummary } from '../types'
 import { timeAgo } from '../utils'
 
@@ -20,6 +23,8 @@ interface SidebarProps {
   onSelect: (id: string) => void
   onNew: () => void
   onImport: () => void
+  onDeleteResume?: (resume: ResumeSummary) => void
+  onDownloadResume?: (resume: ResumeSummary) => void
   open: boolean
   onClose: () => void
   drive?: DriveStatus | null
@@ -46,6 +51,8 @@ export const Sidebar = memo(function Sidebar({
   onSelect,
   onNew,
   onImport,
+  onDeleteResume,
+  onDownloadResume,
   open,
   onClose,
   drive,
@@ -53,10 +60,32 @@ export const Sidebar = memo(function Sidebar({
   onConnectDrive,
   onDisconnectDrive,
 }: SidebarProps) {
+  const [menuId, setMenuId] = useState<string | null>(null)
   const needle = query.trim().toLowerCase()
   const filtered = needle
     ? resumes.filter((r) => r.title.toLowerCase().includes(needle))
     : resumes
+
+  useEffect(() => {
+    if (!menuId) return
+    const onPointerDown = (event: MouseEvent) => {
+      if (event.target instanceof Element && event.target.closest('.doc-actions')) return
+      setMenuId(null)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuId(null)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [menuId])
+
+  useEffect(() => {
+    setMenuId(null)
+  }, [query])
 
   return (
     <>
@@ -122,24 +151,73 @@ export const Sidebar = memo(function Sidebar({
             </p>
           )}
           {filtered.map((resume) => (
-            <button
+            <div
               key={resume.id}
               className={`doc-item${resume.id === selectedId ? ' active' : ''}`}
-              onClick={() => {
-                onSelect(resume.id)
-                onClose()
-              }}
-              title={resume.title}
             >
-              <span className="doc-icon">
-                <FileText size={15} />
-              </span>
-              <span className="doc-info">
-                <span className="doc-title">{resume.title}</span>
-                <span className="doc-meta">Edited {timeAgo(resume.updatedAt)}</span>
-              </span>
-              <CompileDot resume={resume} />
-            </button>
+              <button
+                className="doc-main"
+                onClick={() => {
+                  setMenuId(null)
+                  onSelect(resume.id)
+                  onClose()
+                }}
+                title={resume.title}
+              >
+                <span className="doc-icon">
+                  <FileText size={15} />
+                </span>
+                <span className="doc-info">
+                  <span className="doc-title">{resume.title}</span>
+                  <span className="doc-meta">Edited {timeAgo(resume.updatedAt)}</span>
+                </span>
+                <CompileDot resume={resume} />
+              </button>
+              {(onDeleteResume || onDownloadResume) && (
+                <div className={`doc-actions${menuId === resume.id ? ' open' : ''}`}>
+                  <button
+                    className="doc-more"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setMenuId((current) => (current === resume.id ? null : resume.id))
+                    }}
+                    title="More actions"
+                    aria-label="More actions"
+                    aria-haspopup="menu"
+                    aria-expanded={menuId === resume.id}
+                  >
+                    <MoreHorizontal size={15} />
+                  </button>
+                  {menuId === resume.id && (
+                    <div className="doc-menu" role="menu">
+                      <button
+                        className="doc-menu-item"
+                        role="menuitem"
+                        disabled={!resume.compiledAt}
+                        onClick={() => {
+                          setMenuId(null)
+                          onDownloadResume?.(resume)
+                        }}
+                      >
+                        <Download size={14} />
+                        Download PDF
+                      </button>
+                      <button
+                        className="doc-menu-item danger"
+                        role="menuitem"
+                        onClick={() => {
+                          setMenuId(null)
+                          onDeleteResume?.(resume)
+                        }}
+                      >
+                        <Trash2 size={14} />
+                        Delete
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
           ))}
         </nav>
 

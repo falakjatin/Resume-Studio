@@ -83,7 +83,15 @@ describe('Preview', () => {
     })
 
     expect(screen.getByText(/Compiling LaTeX/)).toBeInTheDocument()
+    expect(screen.getByText('Updating your PDF preview.')).toBeInTheDocument()
     expect(screen.getByTitle('Recompile (⌘↵)')).toBeDisabled()
+  })
+
+  it('shows engine loading progress during the first compile', () => {
+    renderPreview({ compiling: true, engineReady: false })
+
+    expect(screen.getByText(/Compiling LaTeX/)).toBeInTheDocument()
+    expect(screen.getByText('Loading the in-browser LaTeX engine…')).toBeInTheDocument()
   })
 
   it('disables the empty-state compile button while compiling', () => {

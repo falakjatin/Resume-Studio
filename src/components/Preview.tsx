@@ -19,6 +19,7 @@ export interface CompileError {
 interface PreviewProps {
   resume: Resume
   compiling: boolean
+  engineReady?: boolean
   compileError: CompileError | null
   onCompile: () => void
   onDismissError: () => void
@@ -27,6 +28,7 @@ interface PreviewProps {
 export const Preview = memo(function Preview({
   resume,
   compiling,
+  engineReady = true,
   compileError,
   onCompile,
   onDismissError,
@@ -97,7 +99,11 @@ export const Preview = memo(function Preview({
           <div className="compile-overlay">
             <Loader2 size={22} className="spin" />
             <span>Compiling LaTeX…</span>
-            <small>The first compile loads the in-browser LaTeX engine.</small>
+            <small>
+              {engineReady
+                ? 'Updating your PDF preview.'
+                : 'Loading the in-browser LaTeX engine…'}
+            </small>
           </div>
         )}
 

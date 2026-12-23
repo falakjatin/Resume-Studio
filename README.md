@@ -8,6 +8,7 @@ Write your resume in LaTeX, compile it right in your browser, preview the PDF si
 
 - **LaTeX editor** with CodeMirror syntax highlighting and keyboard shortcuts
 - **In-browser PDF preview** compiled with TeX Live (BusyTeX WebAssembly) — no local LaTeX installation required
+- **Debounced auto-compile** — compiles as you type, serializing runs and always compiling the latest edit, with an Auto toggle in the header
 - **Built-in templates** for resumes, cover letters, and blank documents
 - **Session-only workspace** — edit, compile, and download PDFs without signing in
 - **Google Drive persistence** — connect Drive to save documents and PDFs across sessions
@@ -33,7 +34,7 @@ Google Drive is the only permanent storage layer. If Drive is not connected, doc
 
 No local LaTeX engine is needed. The first `npm run dev` or `npm run build` downloads the browser compiler assets into `public/core/busytex` (~487 MB, gitignored). You can also fetch them explicitly with `npm run assets`.
 
-The first compilation downloads the compiler and the TeX Live basic bundle (~120 MB total) into the browser's cache. Documents that use packages outside the basic bundle pull the full TeX Live bundle once, so later compiles are fast.
+On page load, Resume Studio preloads the compiler and the TeX Live basic bundle (~120 MB total) into the browser's cache so the first compile is ready immediately. Documents that use packages outside the basic bundle pull the full TeX Live bundle once, so later compiles are fast.
 
 ## Quick Start
 

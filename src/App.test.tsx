@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -23,6 +23,7 @@ vi.mock('./components/Editor', () => ({
 
 vi.mock('./latex', () => ({
   compileLatex: vi.fn(),
+  preloadLatexEngine: vi.fn().mockResolvedValue(undefined),
 }))
 
 const apiMocks = vi.hoisted(() => ({
@@ -46,7 +47,7 @@ vi.mock('./api', async () => {
 
 import App from './App'
 import { ApiError } from './api'
-import { compileLatex } from './latex'
+import { compileLatex, preloadLatexEngine, type CompileResult } from './latex'
 
 const NOW = '2026-06-15T12:00:00.000Z'
 const BASE_ID = '11111111-1111-4111-8111-111111111111'
@@ -185,8 +186,6 @@ beforeEach(() => {
     documents.set(id, { ...existing, lastCompileOk: false })
     return { ok: true }
   })
-
-  vi.spyOn(window, 'confirm').mockReturnValue(true)
 })
 
 afterEach(() => {
@@ -206,7 +205,10 @@ describe('App', () => {
     expect(screen.getByText('Saved for this session')).toBeInTheDocument()
     expect(screen.getByText('Resume Studio')).toBeInTheDocument()
     expect(apiMocks.getResume).toHaveBeenCalledWith(BASE_ID)
-    expect(document.title).toBe('My Resume · Resume Studio')
+    expect(preloadLatexEngine).toHaveBeenCalled()
+    await waitFor(() => {
+      expect(document.title).toBe('My Resume · Resume Studio')
+    })
   })
 
   it('shows the empty state and creates a document from a template', async () => {
@@ -311,6 +313,96 @@ describe('App', () => {
     expect(await screen.findByTitle('My Resume PDF preview')).toBeInTheDocument()
   })
 
+  it('auto-compiles the latest edits after typing stops', async () => {
+    render(<App />)
+    await screen.findByDisplayValue('My Resume')
+    vi.useFakeTimers()
+
+    fireEvent.change(screen.getByTestId('editor'), { target: { value: 'first edit' } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(900)
+    })
+    fireEvent.change(screen.getByTestId('editor'), { target: { value: 'latest edit' } })
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_199)
+    })
+    expect(compileLatex).not.toHaveBeenCalled()
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1)
+    })
+    await act(async () => {
+      await Promise.resolve()
+    })
+
+    expect(compileLatex).toHaveBeenCalledTimes(1)
+    expect(compileLatex).toHaveBeenCalledWith('latest edit')
+    expect(apiMocks.savePdf).toHaveBeenCalledWith(BASE_ID, expect.any(Uint8Array))
+    vi.useRealTimers()
+  })
+
+  it('serializes auto-compiles and recompiles edits made while compiling', async () => {
+    let resolveFirst: ((value: CompileResult) => void) | null = null
+    vi.mocked(compileLatex).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirst = resolve
+        }),
+    )
+    render(<App />)
+    await screen.findByDisplayValue('My Resume')
+    vi.useFakeTimers()
+
+    fireEvent.change(screen.getByTestId('editor'), { target: { value: 'first source' } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_200)
+    })
+    expect(compileLatex).toHaveBeenCalledTimes(1)
+    expect(compileLatex).toHaveBeenLastCalledWith('first source')
+
+    fireEvent.change(screen.getByTestId('editor'), { target: { value: 'second source' } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1_200)
+    })
+    expect(compileLatex).toHaveBeenCalledTimes(1)
+
+    await act(async () => {
+      resolveFirst?.({
+        ok: true,
+        pdf: new Uint8Array([37, 80, 68, 70, 45]),
+        error: null,
+        log: '',
+      })
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(compileLatex).toHaveBeenCalledTimes(2)
+    expect(compileLatex).toHaveBeenLastCalledWith('second source')
+    vi.useRealTimers()
+  })
+
+  it('can disable auto-compile from the header', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByDisplayValue('My Resume')
+
+    await user.click(screen.getByTitle('Auto-compile'))
+    expect(screen.getByTitle('Auto-compile')).toHaveAttribute('aria-pressed', 'false')
+    expect(localStorage.getItem('resume-studio:auto-compile')).toBe('off')
+
+    vi.useFakeTimers()
+    fireEvent.change(screen.getByTestId('editor'), { target: { value: 'manual only' } })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2_000)
+    })
+
+    expect(compileLatex).not.toHaveBeenCalled()
+    vi.useRealTimers()
+  })
+
   it('shows compilation errors and logs', async () => {
     const user = userEvent.setup()
     vi.mocked(compileLatex).mockResolvedValue({
@@ -361,8 +453,10 @@ describe('App', () => {
     await screen.findByDisplayValue('My Resume')
 
     await user.click(screen.getByTitle('Delete document'))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete document' })
+    expect(dialog).toHaveTextContent('My Resume')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete document' }))
 
-    expect(window.confirm).toHaveBeenCalled()
     await waitFor(() => {
       expect(apiMocks.deleteResume).toHaveBeenCalledWith(BASE_ID)
     })
@@ -372,12 +466,14 @@ describe('App', () => {
 
   it('does not delete when confirmation is declined', async () => {
     const user = userEvent.setup()
-    vi.mocked(window.confirm).mockReturnValueOnce(false)
     render(<App />)
     await screen.findByDisplayValue('My Resume')
 
     await user.click(screen.getByTitle('Delete document'))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete document' })
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
 
+    expect(screen.queryByRole('dialog', { name: 'Delete document' })).not.toBeInTheDocument()
     expect(apiMocks.deleteResume).not.toHaveBeenCalled()
   })
 
@@ -502,6 +598,57 @@ describe('App', () => {
 
     expect(await screen.findByText('Couldn’t load this document')).toBeInTheDocument()
     expect(screen.getByText('Could not load document.')).toBeInTheDocument()
+  })
+
+  it('deletes a document from the sidebar menu', async () => {
+    const user = userEvent.setup()
+    documents.set(
+      SECOND_ID,
+      makeResume({ id: SECOND_ID, title: 'Second Resume', content: 'second body' }),
+    )
+    render(<App />)
+    await screen.findByDisplayValue('My Resume')
+
+    const secondItem = screen.getByText('Second Resume').closest('.doc-item')
+    expect(secondItem).not.toBeNull()
+    const actions = secondItem!.querySelector('.doc-more') as HTMLButtonElement
+    await user.click(actions)
+    await user.click(screen.getByRole('menuitem', { name: /Delete/ }))
+    const dialog = await screen.findByRole('dialog', { name: 'Delete document' })
+    expect(dialog).toHaveTextContent('Second Resume')
+    await user.click(within(dialog).getByRole('button', { name: 'Delete document' }))
+
+    await waitFor(() => {
+      expect(apiMocks.deleteResume).toHaveBeenCalledWith(SECOND_ID)
+    })
+    expect(await screen.findByDisplayValue('My Resume')).toBeInTheDocument()
+    expect(screen.queryByText('Second Resume')).not.toBeInTheDocument()
+  })
+
+  it('downloads a sidebar document PDF without opening it', async () => {
+    const user = userEvent.setup()
+    documents.set(
+      SECOND_ID,
+      makeResume({
+        id: SECOND_ID,
+        title: 'Second Resume',
+        content: 'second body',
+        compiledAt: NOW,
+        lastCompileOk: true,
+      }),
+    )
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    render(<App />)
+    await screen.findByDisplayValue('My Resume')
+
+    const secondItem = screen.getByText('Second Resume').closest('.doc-item')
+    const actions = secondItem!.querySelector('.doc-more') as HTMLButtonElement
+    await user.click(actions)
+    await user.click(screen.getByRole('menuitem', { name: /Download PDF/ }))
+
+    expect(clickSpy).toHaveBeenCalled()
+    expect(apiMocks.getResume).not.toHaveBeenCalledWith(SECOND_ID)
+    clickSpy.mockRestore()
   })
 
   it('confirms Google Drive disconnection with a modal instead of a browser popup', async () => {

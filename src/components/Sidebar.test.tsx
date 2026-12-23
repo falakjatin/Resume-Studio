@@ -112,6 +112,39 @@ describe('Sidebar', () => {
     expect(props.onImport).toHaveBeenCalled()
   })
 
+  it('offers download and delete actions without opening the document', async () => {
+    const user = userEvent.setup()
+    const onDeleteResume = vi.fn()
+    const onDownloadResume = vi.fn()
+    const { props } = renderSidebar({
+      resumes: [makeResume({ compiledAt: NOW, lastCompileOk: true })],
+      onDeleteResume,
+      onDownloadResume,
+    })
+
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(screen.getByRole('menuitem', { name: /Download PDF/ }))
+    expect(onDownloadResume).toHaveBeenCalledWith(
+      expect.objectContaining({ id: '11111111-1111-4111-8111-111111111111' }),
+    )
+    expect(props.onSelect).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    await user.click(screen.getByRole('menuitem', { name: /Delete/ }))
+    expect(onDeleteResume).toHaveBeenCalledWith(
+      expect.objectContaining({ id: '11111111-1111-4111-8111-111111111111' }),
+    )
+    expect(props.onSelect).not.toHaveBeenCalled()
+  })
+
+  it('disables download in the document menu until a PDF is compiled', async () => {
+    const user = userEvent.setup()
+    renderSidebar({ onDownloadResume: vi.fn(), onDeleteResume: vi.fn() })
+
+    await user.click(screen.getByRole('button', { name: 'More actions' }))
+    expect(screen.getByRole('menuitem', { name: /Download PDF/ })).toBeDisabled()
+  })
+
   it('shows the in-browser LaTeX engine chip', () => {
     const { container } = renderSidebar()
     expect(container.textContent).toContain('BusyTeX in browser')

@@ -14,7 +14,6 @@ const DATA_PACKAGE_FILES: Record<DataTier, string> = {
 }
 
 let enginePromise: Promise<XeLatex> | null = null
-let loadedTier: DataTier | null = null
 
 function assetBase() {
   const base = import.meta.env.BASE_URL ?? '/'
@@ -40,6 +39,13 @@ export function selectDataTier(source: string): DataTier {
   return usedPackages(source).every((name) => BASIC_TEX_PACKAGES.has(name)) ? 'basic' : 'extra'
 }
 
+export function needsRerun(source: string): boolean {
+  const code = source.replace(/(^|[^\\])%.*$/gm, '$1')
+  return /\\(?:tableofcontents|listoffigures|listoftables|ref|pageref|eqref|autoref|cref|Cref|nameref|cite[a-zA-Z]*|bibliography|addbibresource|printbibliography|makeindex|printindex)\b/.test(
+    code,
+  )
+}
+
 function embeddedFiles(source: string) {
   const files: { path: string; content: string }[] = []
   const pattern = /\\begin\{filecontents\*?\}\{([^}]+)\}\r?\n([\s\S]*?)\\end\{filecontents\*?\}/g
@@ -57,6 +63,7 @@ async function getEngine() {
       const { BusyTexRunner, XeLatex } = await import('texlyre-busytex')
       const runner = new BusyTexRunner({
         busytexBasePath: base,
+        preloadDataPackages: [`${base}/${DATA_PACKAGE_FILES.basic}`],
         catalogDataPackages: [
           `${base}/${DATA_PACKAGE_FILES.basic}`,
           `${base}/${DATA_PACKAGE_FILES.extra}`,
@@ -73,6 +80,10 @@ async function getEngine() {
     })
   }
   return enginePromise
+}
+
+export function preloadLatexEngine(): Promise<void> {
+  return getEngine().then(() => undefined)
 }
 
 export function extractError(log: string) {
@@ -105,15 +116,14 @@ export function formatLog(raw: string) {
 
 export async function compileLatex(source: string): Promise<CompileResult> {
   const engine = await getEngine()
-  const tier: DataTier = loadedTier === 'extra' ? 'extra' : selectDataTier(source)
+  const tier = selectDataTier(source)
   const result = await engine.compile({
     input: source,
-    rerun: true,
+    rerun: needsRerun(source),
     verbose: 'silent',
     dataPackagesJs: [`${assetBase()}/${DATA_PACKAGE_FILES[tier]}`],
     additionalFiles: embeddedFiles(source),
   })
-  loadedTier = tier === 'extra' || loadedTier === 'extra' ? 'extra' : 'basic'
 
   const log = formatLog(result.log ?? '')
   if (!result.success || !result.pdf) {

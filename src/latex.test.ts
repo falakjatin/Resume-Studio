@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { extractError, formatLog, selectDataTier } from './latex'
+import { extractError, formatLog, needsRerun, selectDataTier } from './latex'
 
 describe('extractError', () => {
   it('extracts a TeX error and its context line', () => {
@@ -48,6 +48,30 @@ describe('selectDataTier', () => {
       '  \\usepackage[utf8]{INPUTENC}  ',
     ].join('\n')
     expect(selectDataTier(source)).toBe('basic')
+  })
+})
+
+describe('needsRerun', () => {
+  it('skips reruns for plain documents without references', () => {
+    const source = [
+      '\\documentclass{article}',
+      '\\begin{document}',
+      'Hello world',
+      '\\end{document}',
+    ].join('\n')
+    expect(needsRerun(source)).toBe(false)
+  })
+
+  it('requests a rerun when references, citations, or a TOC are present', () => {
+    expect(needsRerun('\\tableofcontents')).toBe(true)
+    expect(needsRerun('See \\ref{section:one}.')).toBe(true)
+    expect(needsRerun('\\cite{knuth1984}')).toBe(true)
+    expect(needsRerun('\\bibliography{refs}')).toBe(true)
+    expect(needsRerun('\\printindex')).toBe(true)
+  })
+
+  it('ignores commented-out rerun triggers', () => {
+    expect(needsRerun('% \\tableofcontents\n% \\cite{foo}\nHello')).toBe(false)
   })
 })
 
