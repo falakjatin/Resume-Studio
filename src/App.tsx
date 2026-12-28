@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Code2,
   Columns2,
@@ -17,10 +18,11 @@ import {
   Trash2,
 } from 'lucide-react'
 
-import { api } from './api'
-import { compileLatex, preloadLatexEngine } from './latex'
+import { ApiError, api } from './api'
 import type {
+  CompileFailure,
   DriveStatus,
+  Health,
   Resume,
   ResumeSummary,
   Template,
@@ -52,6 +54,8 @@ export default function App() {
   const [loadingWorkspace, setLoadingWorkspace] = useState(true)
   const [resumes, setResumes] = useState<ResumeSummary[]>([])
   const [templates, setTemplates] = useState<Template[]>([])
+  const [health, setHealth] = useState<Health | null>(null)
+  const [checkingHealth, setCheckingHealth] = useState(true)
   const [drive, setDrive] = useState<DriveStatus | null>(null)
   const [driveBusy, setDriveBusy] = useState(false)
 
@@ -99,12 +103,6 @@ export default function App() {
   useEffect(() => () => window.clearTimeout(toastTimer.current), [])
 
   useEffect(() => {
-    const preload = preloadLatexEngine as typeof preloadLatexEngine | undefined
-    if (typeof preload !== 'function') return
-    preload().catch(() => {})
-  }, [])
-
-  useEffect(() => {
     const url = new URL(window.location.href)
     const connected = url.searchParams.get('drive')
     const error = url.searchParams.get('drive_error')
@@ -136,11 +134,28 @@ export default function App() {
     }
   }, [flash])
 
+  const checkHealth = useCallback(async () => {
+    setCheckingHealth(true)
+    try {
+      setHealth(await api.health())
+    } catch {
+      setHealth({
+        ok: false,
+        engine: null,
+        available: false,
+        message: 'Could not reach the server.',
+      })
+    } finally {
+      setCheckingHealth(false)
+    }
+  }, [])
+
   useEffect(() => {
     let cancelled = false
     ;(async () => {
-      const [list, templateResult, driveResult] = await Promise.allSettled([
+      const [list, healthResult, templateResult, driveResult] = await Promise.allSettled([
         api.listResumes(),
+        api.health(),
         api.listTemplates(),
         api.getDriveStatus(),
       ])
@@ -152,6 +167,18 @@ export default function App() {
       } else {
         setLoadError(list.reason instanceof Error ? list.reason.message : 'Failed to load.')
       }
+
+      if (healthResult.status === 'fulfilled') {
+        setHealth(healthResult.value)
+      } else {
+        setHealth({
+          ok: false,
+          engine: null,
+          available: false,
+          message: 'Could not reach the server.',
+        })
+      }
+      setCheckingHealth(false)
 
       if (templateResult.status === 'fulfilled') setTemplates(templateResult.value.templates)
       if (driveResult.status === 'fulfilled') setDrive(driveResult.value)
@@ -237,63 +264,32 @@ export default function App() {
     return () => window.clearTimeout(timer)
   }, [doc, title, resume, selectedId, loadingResume, persist])
 
-  const markCompileFailed = useCallback(async (id: string) => {
-    setResume((prev) =>
-      prev && prev.id === id ? { ...prev, lastCompileOk: false } : prev,
-    )
-    setResumes((prev) =>
-      prev.map((item) =>
-        item.id === id ? { ...item, lastCompileOk: false } : item,
-      ),
-    )
-    await api.markCompileFailed(id).catch(() => {})
-  }, [])
-
   const compile = useCallback(async () => {
     if (!resume || resume.id !== selectedId) return
     if (compilingRef.current) return
     compilingRef.current = true
     const id = resume.id
-    const source = doc
-    const needsSave = doc !== resume.content || title !== resume.title
-    const savePromise = needsSave ? persist() : null
 
     try {
+      if (doc !== resume.content || title !== resume.title) {
+        const saved = await persist()
+        if (!saved) return
+      }
+
       setCompiling(true)
       setCompileError(null)
 
-      let result
-      try {
-        result = await compileLatex(source)
-      } catch (err) {
-        setCompileError({
-          error: err instanceof Error ? err.message : 'LaTeX compilation failed.',
-          log: '',
-        })
-        await markCompileFailed(id)
-        return
-      }
-
+      const result = await api.compileResume(id)
       if (!result.ok) {
         setCompileError({ error: result.error, log: result.log })
-        await markCompileFailed(id)
-        return
-      }
-
-      if (savePromise) {
-        const savedDoc = await savePromise
-        if (!savedDoc) return
-      }
-
-      let saved
-      try {
-        saved = await api.savePdf(id, result.pdf)
-      } catch (err) {
-        setCompileError({
-          error: err instanceof Error ? err.message : 'Could not save the compiled PDF.',
-          log: '',
-        })
-        await markCompileFailed(id)
+        setResume((prev) =>
+          prev && prev.id === id ? { ...prev, lastCompileOk: false } : prev,
+        )
+        setResumes((prev) =>
+          prev.map((item) =>
+            item.id === id ? { ...item, lastCompileOk: false } : item,
+          ),
+        )
         return
       }
 
@@ -301,8 +297,8 @@ export default function App() {
         prev && prev.id === id
           ? {
               ...prev,
-              pdfUrl: saved.pdfUrl,
-              compiledAt: saved.compiledAt,
+              pdfUrl: result.pdfUrl,
+              compiledAt: result.compiledAt,
               lastCompileOk: true,
             }
           : prev,
@@ -312,18 +308,37 @@ export default function App() {
           item.id === id
             ? {
                 ...item,
-                compiledAt: saved.compiledAt,
+                compiledAt: result.compiledAt,
                 lastCompileOk: true,
               }
             : item,
         ),
       )
       flash('PDF compiled')
+    } catch (err) {
+      const data =
+        err instanceof ApiError && err.data && typeof err.data === 'object'
+          ? (err.data as Partial<CompileFailure>)
+          : null
+      setCompileError({
+        error:
+          (typeof data?.error === 'string' && data.error) ||
+          (err instanceof Error ? err.message : 'LaTeX compilation failed.'),
+        log: typeof data?.log === 'string' ? data.log : '',
+      })
+      setResume((prev) =>
+        prev && prev.id === id ? { ...prev, lastCompileOk: false } : prev,
+      )
+      setResumes((prev) =>
+        prev.map((item) =>
+          item.id === id ? { ...item, lastCompileOk: false } : item,
+        ),
+      )
     } finally {
       compilingRef.current = false
       setCompiling(false)
     }
-  }, [resume, selectedId, doc, title, persist, markCompileFailed, flash])
+  }, [resume, selectedId, doc, title, persist, flash])
 
   const handleDocChange = useCallback((value: string) => {
     setDoc(value)
@@ -578,6 +593,9 @@ export default function App() {
         onImport={openImport}
         onDeleteResume={handleDeleteFromSidebar}
         onDownloadResume={handleDownloadFromSidebar}
+        health={health}
+        checkingHealth={checkingHealth}
+        onRecheck={() => void checkHealth()}
         open={sidebarOpen}
         onClose={closeSidebar}
         drive={drive}
@@ -630,6 +648,15 @@ export default function App() {
             <span className="empty-hint">
               Tip: press <kbd>⌘</kbd> + <kbd>↵</kbd> to compile from the editor.
             </span>
+            {health && !health.available && (
+              <div className="engine-banner inline">
+                <AlertTriangle size={15} />
+                <span>{health.message}</span>
+                <button className="link-btn" onClick={() => void checkHealth()}>
+                  Recheck
+                </button>
+              </div>
+            )}
           </div>
         )}
 
@@ -666,6 +693,15 @@ export default function App() {
 
         {!loadError && showDocument && resume && (
           <>
+            {health && !health.available && (
+              <div className="engine-banner">
+                <AlertTriangle size={15} />
+                <span>{health.message}</span>
+                <button className="link-btn" onClick={() => void checkHealth()}>
+                  Recheck
+                </button>
+              </div>
+            )}
             <header className="doc-header">
               <button
                 className="icon-btn menu-btn"

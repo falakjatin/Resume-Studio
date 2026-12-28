@@ -31,6 +31,14 @@ function renderSidebar(overrides: Partial<SidebarProps> = {}) {
     onSelect: vi.fn(),
     onNew: vi.fn(),
     onImport: vi.fn(),
+    health: {
+      ok: true,
+      engine: 'tectonic',
+      available: true,
+      message: 'Compiling with tectonic on the server',
+    },
+    checkingHealth: false,
+    onRecheck: vi.fn(),
     open: false,
     onClose: vi.fn(),
     ...overrides,
@@ -145,9 +153,28 @@ describe('Sidebar', () => {
     expect(screen.getByRole('menuitem', { name: /Download PDF/ })).toBeDisabled()
   })
 
-  it('shows the in-browser LaTeX engine chip', () => {
+  it('shows the server LaTeX engine chip', () => {
     const { container } = renderSidebar()
-    expect(container.textContent).toContain('BusyTeX in browser')
+    expect(container.textContent).toContain('tectonic server')
+  })
+
+  it('shows a warning with recheck when no LaTeX engine is available', async () => {
+    const user = userEvent.setup()
+    const onRecheck = vi.fn()
+    renderSidebar({
+      health: {
+        ok: true,
+        engine: null,
+        available: false,
+        message: 'No LaTeX engine found.',
+      },
+      onRecheck,
+    })
+
+    expect(screen.getByText('LaTeX not found')).toBeInTheDocument()
+    expect(screen.getByText('No LaTeX engine found.')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: /Recheck/ }))
+    expect(onRecheck).toHaveBeenCalled()
   })
 
   it('renders compile status dots for every state', () => {

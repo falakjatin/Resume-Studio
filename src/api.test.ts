@@ -85,36 +85,58 @@ describe('successful requests', () => {
     )
   })
 
-  it('uploads a compiled PDF', async () => {
-    fetchMock.mockResolvedValue(
-      fakeResponse({
-        ok: true,
-        engine: 'busytex',
-        compiledAt: '2026-06-15T12:00:00.000Z',
-        pdfUrl: '/api/resumes/abc/pdf?v=1',
-      }),
-    )
-    const pdf = new Uint8Array([37, 80, 68, 70, 45])
-
-    await expect(api.savePdf('abc', pdf)).resolves.toMatchObject({ ok: true })
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/resumes/abc/pdf',
-      expect.objectContaining({
-        method: 'PUT',
-        headers: expect.objectContaining({ 'Content-Type': 'application/pdf' }),
-      }),
-    )
-    const body = fetchMock.mock.calls[0][1].body as ArrayBuffer
-    expect(new Uint8Array(body)).toEqual(pdf)
+  it('checks server health', async () => {
+    const health = {
+      ok: true,
+      engine: 'tectonic',
+      available: true,
+      message: 'Compiling with tectonic on the server',
+    }
+    fetchMock.mockResolvedValue(fakeResponse(health))
+    await expect(api.health()).resolves.toEqual(health)
+    expect(fetchMock).toHaveBeenCalledWith('/api/health', expect.anything())
   })
 
-  it('marks a compile failure', async () => {
-    fetchMock.mockResolvedValue(fakeResponse({ ok: true }))
-    await expect(api.markCompileFailed('abc')).resolves.toEqual({ ok: true })
+  it('compiles a resume on the server', async () => {
+    const result = {
+      ok: true,
+      engine: 'tectonic',
+      error: null,
+      log: '',
+      compiledAt: '2026-06-15T12:00:00.000Z',
+      pdfUrl: '/api/resumes/abc/pdf?v=1',
+    }
+    fetchMock.mockResolvedValue(fakeResponse(result))
+
+    await expect(api.compileResume('abc')).resolves.toEqual(result)
     expect(fetchMock).toHaveBeenCalledWith(
-      '/api/resumes/abc/compile-failure',
+      '/api/resumes/abc/compile',
       expect.objectContaining({ method: 'POST' }),
     )
+  })
+
+  it('returns compile failures instead of throwing', async () => {
+    const failure = {
+      ok: false,
+      engine: 'tectonic',
+      error: 'Undefined control sequence',
+      log: 'details',
+    }
+    fetchMock.mockResolvedValue(fakeResponse(failure, { status: 422 }))
+
+    await expect(api.compileResume('abc')).resolves.toEqual(failure)
+  })
+
+  it('returns missing-engine failures instead of throwing', async () => {
+    const failure = {
+      ok: false,
+      engine: null,
+      error: 'No LaTeX engine found.',
+      log: '',
+    }
+    fetchMock.mockResolvedValue(fakeResponse(failure, { status: 503 }))
+
+    await expect(api.compileResume('abc')).resolves.toEqual(failure)
   })
 })
 

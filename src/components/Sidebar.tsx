@@ -1,10 +1,12 @@
 import {
+  AlertTriangle,
   Download,
   FileText,
   HardDrive,
   Loader2,
   MoreHorizontal,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   Unplug,
@@ -12,7 +14,7 @@ import {
   X,
 } from 'lucide-react'
 import { memo, useEffect, useState } from 'react'
-import type { DriveStatus, ResumeSummary } from '../types'
+import type { DriveStatus, Health, ResumeSummary } from '../types'
 import { timeAgo } from '../utils'
 
 interface SidebarProps {
@@ -25,6 +27,9 @@ interface SidebarProps {
   onImport: () => void
   onDeleteResume?: (resume: ResumeSummary) => void
   onDownloadResume?: (resume: ResumeSummary) => void
+  health: Health | null
+  checkingHealth: boolean
+  onRecheck: () => void
   open: boolean
   onClose: () => void
   drive?: DriveStatus | null
@@ -53,6 +58,9 @@ export const Sidebar = memo(function Sidebar({
   onImport,
   onDeleteResume,
   onDownloadResume,
+  health,
+  checkingHealth,
+  onRecheck,
   open,
   onClose,
   drive,
@@ -222,12 +230,39 @@ export const Sidebar = memo(function Sidebar({
         </nav>
 
         <div className="sidebar-footer">
-          <div className="engine-chip ok">
-            <span className="dot dot-ok" />
-            <span>
-              BusyTeX <span className="engine-note">in browser</span>
-            </span>
-          </div>
+          {health === null && (
+            <div className="engine-chip">
+              <Loader2 size={14} className="spin" />
+              <span>Checking LaTeX…</span>
+            </div>
+          )}
+
+          {health?.available && (
+            <div className="engine-chip ok">
+              <span className="dot dot-ok" />
+              <span>
+                {health.engine} <span className="engine-note">server</span>
+              </span>
+            </div>
+          )}
+
+          {health && !health.available && (
+            <div className="engine-warning">
+              <div className="engine-warning-title">
+                <AlertTriangle size={14} />
+                LaTeX not found
+              </div>
+              <p>{health.message}</p>
+              <button className="ghost-btn" onClick={onRecheck} disabled={checkingHealth}>
+                {checkingHealth ? (
+                  <Loader2 size={13} className="spin" />
+                ) : (
+                  <RefreshCw size={13} />
+                )}
+                Recheck
+              </button>
+            </div>
+          )}
 
           {drive?.available && (
             drive.connected ? (

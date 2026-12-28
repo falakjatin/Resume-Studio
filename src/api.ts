@@ -1,6 +1,7 @@
 import type {
-  CompileSaved,
+  CompileResult,
   DriveStatus,
+  Health,
   Resume,
   ResumeSummary,
   Template,
@@ -18,7 +19,11 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(url: string, options?: RequestInit): Promise<T> {
+async function request<T>(
+  url: string,
+  options?: RequestInit,
+  acceptedErrorStatuses: number[] = [],
+): Promise<T> {
   const headers: HeadersInit = {
     ...(options?.body != null ? { 'Content-Type': 'application/json' } : {}),
     ...(options?.headers ?? {}),
@@ -28,7 +33,7 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
     headers,
   })
   const data = await res.json().catch(() => null)
-  if (!res.ok) {
+  if (!res.ok && !acceptedErrorStatuses.includes(res.status)) {
     const message =
       data && typeof data === 'object' && 'error' in data && typeof data.error === 'string'
         ? data.error
@@ -40,6 +45,8 @@ async function request<T>(url: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   getDriveStatus: () => request<DriveStatus>('/api/drive/status'),
+
+  health: () => request<Health>('/api/health'),
 
   disconnectDrive: () =>
     request<{ ok: boolean }>('/api/drive/disconnect', { method: 'POST' }),
@@ -68,18 +75,6 @@ export const api = {
   duplicateResume: (id: string) =>
     request<{ resume: Resume }>(`/api/resumes/${id}/duplicate`, { method: 'POST' }),
 
-  savePdf: (id: string, pdf: Uint8Array) => {
-    const body = new ArrayBuffer(pdf.byteLength)
-    new Uint8Array(body).set(pdf)
-    return request<CompileSaved>(`/api/resumes/${id}/pdf`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/pdf' },
-      body,
-    })
-  },
-
-  markCompileFailed: (id: string) =>
-    request<{ ok: boolean }>(`/api/resumes/${id}/compile-failure`, {
-      method: 'POST',
-    }),
+  compileResume: (id: string) =>
+    request<CompileResult>(`/api/resumes/${id}/compile`, { method: 'POST' }, [422, 503]),
 }

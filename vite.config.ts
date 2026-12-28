@@ -1,34 +1,15 @@
 /// <reference types="vitest/config" />
-import { readFileSync } from 'node:fs'
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-// The BusyTeX compiler assets in public/core are ~485 MB. They are served
-// directly by the Express server in production and by Vite in development,
-// so there is no reason to duplicate them into dist on every build.
-function emitFavicon(): Plugin {
-  return {
-    name: 'resume-studio:emit-favicon',
-    generateBundle() {
-      this.emitFile({
-        type: 'asset',
-        fileName: 'favicon.svg',
-        source: readFileSync(new URL('./public/favicon.svg', import.meta.url)),
-      })
-    },
-  }
-}
-
 export default defineConfig({
-  plugins: [react(), emitFavicon()],
+  plugins: [react()],
   build: {
     target: 'es2022',
-    copyPublicDir: false,
     rollupOptions: {
       output: {
         manualChunks(id) {
           if (!id.includes('node_modules')) return undefined
-          if (id.includes('texlyre-busytex')) return 'busytex'
           if (
             id.includes('/@codemirror/') ||
             id.includes('/codemirror/') ||

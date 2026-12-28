@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import type { Resume, ResumeSummary, Template } from './types'
+import type { CompileResult, Resume, ResumeSummary, Template } from './types'
 
 vi.mock('./components/Editor', () => ({
   Editor: ({
@@ -21,12 +21,8 @@ vi.mock('./components/Editor', () => ({
   ),
 }))
 
-vi.mock('./latex', () => ({
-  compileLatex: vi.fn(),
-  preloadLatexEngine: vi.fn().mockResolvedValue(undefined),
-}))
-
 const apiMocks = vi.hoisted(() => ({
+  health: vi.fn(),
   getDriveStatus: vi.fn(),
   disconnectDrive: vi.fn(),
   listTemplates: vi.fn(),
@@ -36,8 +32,7 @@ const apiMocks = vi.hoisted(() => ({
   updateResume: vi.fn(),
   deleteResume: vi.fn(),
   duplicateResume: vi.fn(),
-  savePdf: vi.fn(),
-  markCompileFailed: vi.fn(),
+  compileResume: vi.fn(),
 }))
 
 vi.mock('./api', async () => {
@@ -47,7 +42,6 @@ vi.mock('./api', async () => {
 
 import App from './App'
 import { ApiError } from './api'
-import { compileLatex, preloadLatexEngine, type CompileResult } from './latex'
 
 const NOW = '2026-06-15T12:00:00.000Z'
 const BASE_ID = '11111111-1111-4111-8111-111111111111'
@@ -95,6 +89,12 @@ beforeEach(() => {
   document.title = 'Resume Studio'
   window.history.replaceState({}, '', '/')
 
+  apiMocks.health.mockReset().mockResolvedValue({
+    ok: true,
+    engine: 'tectonic',
+    available: true,
+    message: 'Compiling with tectonic on the server',
+  })
   apiMocks.getDriveStatus.mockReset().mockResolvedValue({
     available: false,
     connected: false,
@@ -163,28 +163,18 @@ beforeEach(() => {
     documents.set(copy.id, copy)
     return { resume: copy }
   })
-  vi.mocked(compileLatex).mockReset().mockResolvedValue({
-    ok: true,
-    pdf: new Uint8Array([37, 80, 68, 70, 45]),
-    error: null,
-    log: '',
-  })
-  apiMocks.savePdf.mockReset().mockImplementation(async (id: string) => {
+  apiMocks.compileResume.mockReset().mockImplementation(async (id: string) => {
     const existing = documents.get(id)
     if (!existing) throw new ApiError('Resume not found.', 404, {})
     documents.set(id, { ...existing, compiledAt: NOW, lastCompileOk: true })
     return {
       ok: true,
-      engine: 'busytex',
+      engine: 'tectonic',
+      error: null,
+      log: '',
       compiledAt: NOW,
       pdfUrl: `/api/resumes/${id}/pdf?v=2`,
     }
-  })
-  apiMocks.markCompileFailed.mockReset().mockImplementation(async (id: string) => {
-    const existing = documents.get(id)
-    if (!existing) throw new ApiError('Resume not found.', 404, {})
-    documents.set(id, { ...existing, lastCompileOk: false })
-    return { ok: true }
   })
 })
 
@@ -205,7 +195,7 @@ describe('App', () => {
     expect(screen.getByText('Saved for this session')).toBeInTheDocument()
     expect(screen.getByText('Resume Studio')).toBeInTheDocument()
     expect(apiMocks.getResume).toHaveBeenCalledWith(BASE_ID)
-    expect(preloadLatexEngine).toHaveBeenCalled()
+    expect(apiMocks.health).toHaveBeenCalled()
     await waitFor(() => {
       expect(document.title).toBe('My Resume · Resume Studio')
     })
@@ -294,11 +284,27 @@ describe('App', () => {
     await user.click(compileButton())
 
     await waitFor(() => {
-      expect(compileLatex).toHaveBeenCalledWith(BASE_CONTENT)
+      expect(apiMocks.compileResume).toHaveBeenCalledWith(BASE_ID)
     })
-    expect(apiMocks.savePdf).toHaveBeenCalledWith(BASE_ID, expect.any(Uint8Array))
     expect(await screen.findByLabelText('My Resume PDF preview')).toBeInTheDocument()
     expect(screen.getByText('PDF compiled')).toBeInTheDocument()
+  })
+
+  it('saves pending edits before compiling on the server', async () => {
+    const user = userEvent.setup()
+    render(<App />)
+    await screen.findByDisplayValue('My Resume')
+
+    fireEvent.change(screen.getByTestId('editor'), { target: { value: 'updated body' } })
+    await user.click(compileButton())
+
+    await waitFor(() => {
+      expect(apiMocks.updateResume).toHaveBeenCalledWith(BASE_ID, {
+        title: 'My Resume',
+        content: 'updated body',
+      })
+    })
+    expect(apiMocks.compileResume).toHaveBeenCalledWith(BASE_ID)
   })
 
   it('places the compile button in the editor toolbar with shortcut hints', async () => {
@@ -319,7 +325,7 @@ describe('App', () => {
     fireEvent.keyDown(window, { key: 'Enter', metaKey: true })
 
     await waitFor(() => {
-      expect(compileLatex).toHaveBeenCalledWith(BASE_CONTENT)
+      expect(apiMocks.compileResume).toHaveBeenCalledWith(BASE_ID)
     })
     expect(await screen.findByLabelText('My Resume PDF preview')).toBeInTheDocument()
   })
@@ -331,14 +337,14 @@ describe('App', () => {
     fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true })
 
     await waitFor(() => {
-      expect(compileLatex).toHaveBeenCalledWith(BASE_CONTENT)
+      expect(apiMocks.compileResume).toHaveBeenCalledWith(BASE_ID)
     })
     expect(await screen.findByLabelText('My Resume PDF preview')).toBeInTheDocument()
   })
 
   it('disables the compile button while a compile is in flight', async () => {
     let resolveCompile: ((value: CompileResult) => void) | null = null
-    vi.mocked(compileLatex).mockImplementationOnce(
+    apiMocks.compileResume.mockImplementationOnce(
       () =>
         new Promise((resolve) => {
           resolveCompile = resolve
@@ -355,9 +361,11 @@ describe('App', () => {
     await act(async () => {
       resolveCompile?.({
         ok: true,
-        pdf: new Uint8Array([37, 80, 68, 70, 45]),
+        engine: 'tectonic',
         error: null,
         log: '',
+        compiledAt: NOW,
+        pdfUrl: `/api/resumes/${BASE_ID}/pdf?v=2`,
       })
       await Promise.resolve()
       await Promise.resolve()
@@ -378,16 +386,16 @@ describe('App', () => {
       await vi.advanceTimersByTimeAsync(2_000)
     })
 
-    expect(compileLatex).not.toHaveBeenCalled()
+    expect(apiMocks.compileResume).not.toHaveBeenCalled()
     expect(screen.queryByTitle('Auto-compile')).not.toBeInTheDocument()
     vi.useRealTimers()
   })
 
   it('shows compilation errors and logs', async () => {
     const user = userEvent.setup()
-    vi.mocked(compileLatex).mockResolvedValue({
+    apiMocks.compileResume.mockResolvedValue({
       ok: false,
-      pdf: null,
+      engine: 'tectonic',
       error: 'Undefined control sequence',
       log: 'full compiler output',
     })
@@ -398,7 +406,6 @@ describe('App', () => {
 
     expect(await screen.findByText('Compilation failed')).toBeInTheDocument()
     expect(screen.getByText('Undefined control sequence')).toBeInTheDocument()
-    expect(apiMocks.markCompileFailed).toHaveBeenCalledWith(BASE_ID)
 
     await user.click(screen.getByRole('button', { name: 'Show log' }))
     expect(screen.getByText('full compiler output')).toBeInTheDocument()
@@ -503,17 +510,33 @@ describe('App', () => {
     expect(apiMocks.createResume).not.toHaveBeenCalled()
   })
 
-  it('shows an error when the in-browser engine fails to load', async () => {
+  it('shows an error when the compile request fails', async () => {
     const user = userEvent.setup()
-    vi.mocked(compileLatex).mockRejectedValue(new Error('Could not load the engine.'))
+    apiMocks.compileResume.mockRejectedValue(
+      new ApiError('Could not reach the server.', 500, { error: 'Could not reach the server.' }),
+    )
     render(<App />)
     await screen.findByDisplayValue('My Resume')
 
     await user.click(compileButton())
 
     expect(await screen.findByText('Compilation failed')).toBeInTheDocument()
-    expect(screen.getByText('Could not load the engine.')).toBeInTheDocument()
-    expect(apiMocks.markCompileFailed).toHaveBeenCalledWith(BASE_ID)
+    expect(screen.getByText('Could not reach the server.')).toBeInTheDocument()
+  })
+
+  it('warns when the server has no LaTeX engine', async () => {
+    apiMocks.health.mockResolvedValue({
+      ok: true,
+      engine: null,
+      available: false,
+      message: 'No LaTeX engine found. Install Tectonic with "brew install tectonic".',
+    })
+    render(<App />)
+    await screen.findByDisplayValue('My Resume')
+
+    expect(
+      (await screen.findAllByText(/Install Tectonic with "brew install tectonic"/)).length,
+    ).toBeGreaterThan(0)
   })
 
   it('reports save failures', async () => {

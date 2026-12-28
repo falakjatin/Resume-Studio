@@ -5,11 +5,19 @@ import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
+const latexMocks = vi.hoisted(() => ({
+  detectEngine: vi.fn(),
+  compileLatex: vi.fn(),
+}))
+
+vi.mock('./latex.js', () => latexMocks)
+
 import { createApp } from './app.js'
 import { initStore, pdfPath } from './store.js'
 import { getResume, resetSessions } from './sessionStore.js'
 
 const UNKNOWN_ID = '00000000-0000-4000-8000-000000000000'
+const PDF = Buffer.from('%PDF-1.4 compiled on server')
 
 let app
 let dir
@@ -23,6 +31,14 @@ beforeEach(async () => {
   process.env.DATA_DIR = dir
   await initStore()
   resetSessions()
+  latexMocks.detectEngine.mockReset().mockResolvedValue('tectonic')
+  latexMocks.compileLatex
+    .mockReset()
+    .mockImplementation(async (_tex, destPdf) => {
+      await fs.mkdir(path.dirname(destPdf), { recursive: true })
+      await fs.writeFile(destPdf, PDF)
+      return { ok: true, engine: 'tectonic', error: null, log: '' }
+    })
 })
 
 afterEach(async () => {
@@ -37,6 +53,29 @@ async function createResume(overrides = {}) {
   expect(response.status).toBe(201)
   return response.body.resume
 }
+
+describe('GET /api/health', () => {
+  it('reports the available server LaTeX engine', async () => {
+    const response = await request(app).get('/api/health')
+
+    expect(response.status).toBe(200)
+    expect(response.body).toMatchObject({
+      ok: true,
+      engine: 'tectonic',
+      available: true,
+    })
+    expect(latexMocks.detectEngine).toHaveBeenCalledWith(true)
+  })
+
+  it('explains how to install a missing engine', async () => {
+    latexMocks.detectEngine.mockResolvedValue(null)
+    const response = await request(app).get('/api/health')
+
+    expect(response.status).toBe(200)
+    expect(response.body).toMatchObject({ ok: true, engine: null, available: false })
+    expect(response.body.message).toMatch(/brew install tectonic/i)
+  })
+})
 
 describe('GET /api/templates', () => {
   it('returns all built-in templates', async () => {
@@ -229,22 +268,25 @@ describe('POST /api/resumes/:id/duplicate', () => {
   })
 })
 
-describe('PUT /api/resumes/:id/pdf', () => {
-  const PDF = Buffer.from('%PDF-1.4 generated in browser')
-
-  it('stores the uploaded PDF and marks the resume compiled', async () => {
+describe('POST /api/resumes/:id/compile', () => {
+  it('compiles the stored document on the server and marks it compiled', async () => {
     const created = await createResume({ content: '\\documentclass{article}' })
 
-    const response = await request(app)
-      .put(`/api/resumes/${created.id}/pdf`)
-      .set('Content-Type', 'application/pdf')
-      .send(PDF)
+    const response = await request(app).post(`/api/resumes/${created.id}/compile`)
 
     expect(response.status).toBe(200)
-    expect(response.body).toMatchObject({ ok: true, engine: 'busytex' })
+    expect(response.body).toMatchObject({
+      ok: true,
+      engine: 'tectonic',
+      error: null,
+    })
     expect(response.body.compiledAt).toBeTruthy()
     expect(response.body.pdfUrl).toMatch(
       new RegExp(`^/api/resumes/${created.id}/pdf\\?v=`),
+    )
+    expect(latexMocks.compileLatex).toHaveBeenCalledWith(
+      '\\documentclass{article}',
+      pdfPath(created.id),
     )
 
     const stored = await getResume(created.id)
@@ -259,51 +301,65 @@ describe('PUT /api/resumes/:id/pdf', () => {
     expect(pdfResponse.headers['cache-control']).toBe('no-store')
   })
 
-  it('rejects bodies that are not PDFs', async () => {
+  it('returns compile errors with a 422 and marks the compile failed', async () => {
     const created = await createResume()
+    latexMocks.compileLatex.mockResolvedValue({
+      ok: false,
+      engine: 'tectonic',
+      error: 'Undefined control sequence',
+      log: 'details',
+    })
 
-    const response = await request(app)
-      .put(`/api/resumes/${created.id}/pdf`)
-      .set('Content-Type', 'application/pdf')
-      .send(Buffer.from('not a pdf'))
+    const response = await request(app).post(`/api/resumes/${created.id}/compile`)
 
-    expect(response.status).toBe(400)
-    expect(response.body.error).toMatch(/expected a pdf/i)
-    const stored = await getResume(created.id)
-    expect(stored.pdfUrl).toBeNull()
+    expect(response.status).toBe(422)
+    expect(response.body).toMatchObject({
+      ok: false,
+      engine: 'tectonic',
+      error: 'Undefined control sequence',
+      log: 'details',
+    })
+    expect((await getResume(created.id)).lastCompileOk).toBe(false)
+  })
+
+  it('keeps the previous PDF when a later compile fails', async () => {
+    const created = await createResume()
+    await request(app).post(`/api/resumes/${created.id}/compile`)
+    latexMocks.compileLatex.mockResolvedValue({
+      ok: false,
+      engine: 'tectonic',
+      error: 'Undefined control sequence',
+      log: 'details',
+    })
+
+    const failed = await request(app).post(`/api/resumes/${created.id}/compile`)
+    expect(failed.status).toBe(422)
+
+    const pdfResponse = await request(app).get(`/api/resumes/${created.id}/pdf`)
+    expect(pdfResponse.status).toBe(200)
+    expect(Buffer.from(pdfResponse.body)).toEqual(PDF)
+  })
+
+  it('returns 503 when no LaTeX engine is installed', async () => {
+    const created = await createResume()
+    latexMocks.compileLatex.mockResolvedValue({
+      ok: false,
+      engine: null,
+      error: 'No LaTeX engine found.',
+      log: '',
+    })
+
+    const response = await request(app).post(`/api/resumes/${created.id}/compile`)
+
+    expect(response.status).toBe(503)
+    expect(response.body).toMatchObject({ ok: false, engine: null })
+    expect(latexMocks.compileLatex).toHaveBeenCalled()
   })
 
   it('returns 404 for unknown ids', async () => {
-    const response = await request(app)
-      .put(`/api/resumes/${UNKNOWN_ID}/pdf`)
-      .set('Content-Type', 'application/pdf')
-      .send(PDF)
+    const response = await request(app).post(`/api/resumes/${UNKNOWN_ID}/compile`)
     expect(response.status).toBe(404)
-  })
-})
-
-describe('POST /api/resumes/:id/compile-failure', () => {
-  it('records a failed compile', async () => {
-    const created = await createResume()
-    await request(app)
-      .put(`/api/resumes/${created.id}/pdf`)
-      .set('Content-Type', 'application/pdf')
-      .send(Buffer.from('%PDF-1.4 ok'))
-    expect((await getResume(created.id)).lastCompileOk).toBe(true)
-
-    const response = await request(app).post(
-      `/api/resumes/${created.id}/compile-failure`,
-    )
-
-    expect(response.status).toBe(200)
-    expect(response.body).toEqual({ ok: true })
-    const stored = await getResume(created.id)
-    expect(stored.lastCompileOk).toBe(false)
-  })
-
-  it('returns 404 for unknown ids', async () => {
-    const response = await request(app).post(`/api/resumes/${UNKNOWN_ID}/compile-failure`)
-    expect(response.status).toBe(404)
+    expect(latexMocks.compileLatex).not.toHaveBeenCalled()
   })
 })
 

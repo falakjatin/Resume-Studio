@@ -2,12 +2,13 @@
 
 A personal LaTeX resume workspace with live PDF compilation and optional Google Drive persistence.
 
-Write your resume in LaTeX, compile it right in your browser, preview the PDF side by side, and optionally connect Google Drive to keep your documents across sessions.
+Write your resume in LaTeX, compile it on the server, preview the PDF side by side, and optionally connect Google Drive to keep your documents across sessions.
 
 ## Features
 
 - **LaTeX editor** with CodeMirror syntax highlighting and keyboard shortcuts
-- **In-browser PDF preview** compiled with TeX Live (BusyTeX WebAssembly) — no local LaTeX installation required
+- **Server-side PDF compilation** with Tectonic (or an installed TeX Live engine) — works on mobile and desktop without downloading a compiler to the browser
+- **PDF preview** side by side with the editor
 - **Manual compile** — compile from the editor toolbar or with `⌘↵` / `Ctrl+Enter`
 - **Built-in templates** for resumes, cover letters, and blank documents
 - **Session-only workspace** — edit, compile, and download PDFs without signing in
@@ -30,11 +31,19 @@ Google Drive is the only permanent storage layer. If Drive is not connected, doc
 ## Prerequisites
 
 - **Node.js 20.12+** and npm
-- A modern browser with WebAssembly support
+- A LaTeX engine on the machine running the server:
+  - [Tectonic](https://tectonic-typesetting.github.io/) (recommended): `brew install tectonic` on macOS, or see the Tectonic install docs for Linux/Windows
+  - Alternatively, TeX Live with `pdflatex` or `xelatex` on `PATH`
 
-No local LaTeX engine is needed. The first `npm run dev` or `npm run build` downloads the browser compiler assets into `public/core/busytex` (~487 MB, gitignored). You can also fetch them explicitly with `npm run assets`.
+Resume Studio detects Tectonic first, then `pdflatex`, then `xelatex`. You can force a specific engine with the `LATEX_ENGINE` environment variable. Tectonic fetches missing TeX packages on demand, so the server needs network access the first time a document uses a new package.
 
-On page load, Resume Studio preloads the compiler and the TeX Live basic bundle (~120 MB total) into the browser's cache so the first compile is ready immediately. Documents that use packages outside the basic bundle pull the full TeX Live bundle once, so later compiles are fast.
+No compiler assets are downloaded into the browser. The server compiles each document in an isolated temporary directory with shell escape disabled and stores the resulting PDF in `data/pdfs` (and uploads it to Drive when connected).
+
+Check that the server can see an engine with:
+
+```bash
+curl http://localhost:3001/api/health
+```
 
 ## Quick Start
 
@@ -55,7 +64,7 @@ npm run build
 npm start
 ```
 
-The production server serves the built frontend from `dist/`, the BusyTeX compiler assets directly from `public/core` (so builds stay under 1 MB), and the API on port `3001` by default.
+The production server serves the built frontend from `dist/` and the API on port `3001` by default. Compilation runs in the same Node process using the detected LaTeX engine, so the server host needs Tectonic or TeX Live installed.
 
 ## Environment Variables
 
@@ -65,6 +74,7 @@ Create a `.env` file in the project root:
 | --- | --- | --- |
 | `GOOGLE_CLIENT_ID` | No | Google OAuth client ID. Enables Google Drive saving. |
 | `GOOGLE_CLIENT_SECRET` | No | Google OAuth client secret. |
+| `LATEX_ENGINE` | No | Force the LaTeX engine: `tectonic`, `pdflatex`, or `xelatex`. By default the server checks them in that order. |
 | `GOOGLE_REDIRECT_URI` | No | Explicit OAuth callback URL. Defaults to `<origin>/api/auth/google/callback`. |
 | `DATA_DIR` | No | Directory for Drive tokens and cached PDFs. Defaults to `./data`. |
 | `PORT` | No | API server port. Defaults to `3001`. |
@@ -86,7 +96,6 @@ Existing in-session resumes are copied into Drive when you connect. Disconnectin
 
 | Command | Description |
 | --- | --- |
-| `npm run assets` | Download the browser LaTeX compiler assets |
 | `npm run dev` | Start the API with watch mode and the Vite dev server |
 | `npm run build` | Type-check and build the frontend |
 | `npm start` | Run the production server |
@@ -98,15 +107,14 @@ Existing in-session resumes are copied into Drive when you connect. Disconnectin
 
 ```text
 latex-website/
-├── scripts/
-│   └── download-busytex-assets.mjs # Browser compiler asset downloader
 ├── public/
-│   └── core/busytex/   # Downloaded BusyTeX assets (gitignored)
+│   └── favicon.svg
 ├── server/
 │   ├── app.js          # Express routes and API
 │   ├── auth.js         # Google Drive OAuth helpers
 │   ├── drive.js        # Google Drive API client
 │   ├── driveStore.js   # Drive-backed resume storage
+│   ├── latex.js        # Detect and run the server-side LaTeX engine
 │   ├── sessionStore.js # In-memory session storage
 │   ├── templates.js    # Built-in resume templates
 │   └── index.js        # Server entry point
@@ -114,8 +122,6 @@ latex-website/
 │   ├── components/     # Editor, preview, sidebar, modal
 │   ├── api.ts          # API client
 │   ├── App.tsx         # Workspace UI
-│   ├── latex.ts        # In-browser BusyTeX compiler wrapper
-│   ├── busytex-packages.ts # Basic TeX Live package list
 │   └── styles.css      # Application styles
 └── vite.config.ts
 ```

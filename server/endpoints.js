@@ -10,6 +10,7 @@ export const API_PREFIX = '/api'
 export const API_ENDPOINTS = {
   auth: `${API_PREFIX}/auth`,
   googleCallback: `${API_PREFIX}/auth/google/callback`,
+  health: `${API_PREFIX}/health`,
   drive: `${API_PREFIX}/drive`,
   driveStatus: `${API_PREFIX}/drive/status`,
   driveConnect: `${API_PREFIX}/drive/connect`,
@@ -18,8 +19,8 @@ export const API_ENDPOINTS = {
   resumes: `${API_PREFIX}/resumes`,
   resumeById: `${API_PREFIX}/resumes/:id`,
   resumeDuplicate: `${API_PREFIX}/resumes/:id/duplicate`,
+  resumeCompile: `${API_PREFIX}/resumes/:id/compile`,
   resumePdf: `${API_PREFIX}/resumes/:id/pdf`,
-  resumeCompileFailure: `${API_PREFIX}/resumes/:id/compile-failure`,
 }
 
 export function resumePdfEndpoint(id) {

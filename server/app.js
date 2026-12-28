@@ -6,6 +6,7 @@ import { pdfPath } from './store.js'
 import { ROOT } from './paths.js'
 import { LOCAL_OWNER } from './resumeUtils.js'
 import { API_ENDPOINTS, API_PREFIX, resumePdfEndpoint } from './endpoints.js'
+import { compileLatex, detectEngine } from './latex.js'
 import { logError } from './logging.js'
 import * as sessionStore from './sessionStore.js'
 import { TEMPLATES, getTemplate } from './templates.js'
@@ -32,7 +33,6 @@ import {
 } from './auth.js'
 
 const MAX_CONTENT = 1_000_000
-const MAX_PDF = 25 * 1024 * 1024
 
 const wrap = (fn) => (req, res, next) =>
   Promise.resolve(fn(req, res, next)).catch(next)
@@ -155,6 +155,18 @@ export function createApp() {
     res.json({ ok: true })
   }))
 
+  app.get(API_ENDPOINTS.health, wrap(async (_req, res) => {
+    const engine = await detectEngine(true)
+    res.json({
+      ok: true,
+      engine,
+      available: Boolean(engine),
+      message: engine
+        ? `Compiling with ${engine} on the server`
+        : 'No LaTeX engine found. Install Tectonic with "brew install tectonic" (or install TeX Live), then recheck.',
+    })
+  }))
+
   app.get(API_ENDPOINTS.templates, (_req, res) => {
     res.json({ templates: TEMPLATES })
   })
@@ -214,57 +226,36 @@ export function createApp() {
     res.status(201).json({ resume })
   }))
 
-  app.put(
-    API_ENDPOINTS.resumePdf,
-    express.raw({ type: 'application/pdf', limit: MAX_PDF }),
-    wrap(async (req, res) => {
-      const resume = await res.locals.backend.getResume(req.params.id, res.locals.owner)
-      if (!resume) return res.status(404).json({ error: 'Resume not found.' })
+  app.post(API_ENDPOINTS.resumeCompile, wrap(async (req, res) => {
+    const resume = await res.locals.backend.getResume(req.params.id, res.locals.owner)
+    if (!resume) return res.status(404).json({ error: 'Resume not found.' })
 
-      const pdf = req.body
-      if (
-        !Buffer.isBuffer(pdf) ||
-        pdf.length < 5 ||
-        pdf.subarray(0, 5).toString('latin1') !== '%PDF-'
-      ) {
-        return res.status(400).json({ error: 'Expected a PDF document.' })
+    const result = await compileLatex(resume.content, pdfPath(resume.id))
+
+    if (!result.ok) {
+      await res.locals.backend.markCompiled(resume.id, false, res.locals.owner)
+      return res.status(result.engine ? 422 : 503).json(result)
+    }
+
+    if (res.locals.drive) {
+      try {
+        await driveStore.uploadPdf(res.locals.owner, resume.id, pdfPath(resume.id))
+      } catch (err) {
+        await res.locals.backend.markCompiled(resume.id, false, res.locals.owner)
+        throw err
       }
+    }
 
-      const localPdf = pdfPath(resume.id)
-      await fs.mkdir(path.dirname(localPdf), { recursive: true })
-      await fs.writeFile(localPdf, pdf)
-
-      if (res.locals.drive) {
-        try {
-          await driveStore.uploadPdf(res.locals.owner, resume.id, localPdf)
-        } catch (err) {
-          await res.locals.backend.markCompiled(resume.id, false, res.locals.owner)
-          throw err
-        }
-      }
-
-      const updated = await res.locals.backend.markCompiled(
-        resume.id,
-        true,
-        res.locals.owner,
-      )
-      res.json({
-        ok: true,
-        engine: 'busytex',
-        compiledAt: updated.compiledAt,
-        pdfUrl: `${resumePdfEndpoint(resume.id)}?v=${encodeURIComponent(updated.compiledAt)}`,
-      })
-    }),
-  )
-
-  app.post(API_ENDPOINTS.resumeCompileFailure, wrap(async (req, res) => {
     const updated = await res.locals.backend.markCompiled(
-      req.params.id,
-      false,
+      resume.id,
+      true,
       res.locals.owner,
     )
-    if (!updated) return res.status(404).json({ error: 'Resume not found.' })
-    res.json({ ok: true })
+    res.json({
+      ...result,
+      compiledAt: updated.compiledAt,
+      pdfUrl: `${resumePdfEndpoint(resume.id)}?v=${encodeURIComponent(updated.compiledAt)}`,
+    })
   }))
 
   app.get(API_ENDPOINTS.resumePdf, wrap(async (req, res) => {
@@ -296,20 +287,7 @@ export function createApp() {
 
   if (process.env.NODE_ENV === 'production') {
     const dist = path.join(ROOT, 'dist')
-    const publicDir = path.join(ROOT, 'public')
 
-    // Compiler assets are served from public/ so builds never copy ~485 MB.
-    app.use(
-      '/core',
-      express.static(path.join(publicDir, 'core'), {
-        immutable: true,
-        maxAge: '1y',
-      }),
-    )
-    app.get('/favicon.svg', (_req, res) => {
-      res.setHeader('Cache-Control', 'public, max-age=86400')
-      res.sendFile(path.join(publicDir, 'favicon.svg'))
-    })
     app.use(
       express.static(dist, {
         index: false,
@@ -321,7 +299,7 @@ export function createApp() {
       }),
     )
     app.get('*', (req, res, next) => {
-      if (req.path.startsWith(`${API_PREFIX}/`) || req.path.startsWith('/core/')) return next()
+      if (req.path.startsWith(`${API_PREFIX}/`)) return next()
       res.setHeader('Cache-Control', 'no-cache')
       res.sendFile(path.join(dist, 'index.html'))
     })
