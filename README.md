@@ -64,7 +64,16 @@ npm run build
 npm start
 ```
 
-The production server serves the built frontend from `dist/` and the API on port `3001` by default. Compilation runs in the same Node process using the detected LaTeX engine, so the server host needs Tectonic or TeX Live installed.
+The production server serves the built frontend from `dist/` and the API on port `3001` by default. Compilation runs in the same Node process using the detected LaTeX engine.
+
+### Deploying on Render
+
+1. Create a **Node Web Service** from the repository.
+2. Set the build command to `npm install && npm run build` and the start command to `npm start`.
+3. Render needs outbound network access so Tectonic can download TeX packages on first use. The runtime filesystem is ephemeral, so the package cache may need to refill after restarts/redeploys.
+4. Check the deployment with `GET /api/health`; it should report `"engine":"tectonic","available":true`.
+
+If no Tectonic is found during `npm install` or `npm run build`, `scripts/install-tectonic.mjs` downloads the static Tectonic 0.17.0 binary for Linux x64/arm64 (or macOS) into the gitignored `bin/` directory. `server/latex.js` automatically searches `bin/`. If the platform already has `tectonic` on `PATH`, the download is skipped. Make sure `LATEX_ENGINE` is not forcing a different engine unless that engine is installed on the server.
 
 ## Environment Variables
 

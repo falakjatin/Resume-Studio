@@ -74,6 +74,20 @@ describe('detectEngine', () => {
     await expect(detectEngine(true)).resolves.toBeNull()
   })
 
+  it('adds common install directories to PATH when they are missing', async () => {
+    if (process.platform === 'win32') return
+    const originalPath = process.env.PATH
+    process.env.PATH = ''
+    try {
+      await detectEngine(true)
+      const call = execFileMock.mock.calls.at(-1)
+      expect(call[2].env.PATH).toContain('/opt/homebrew/bin')
+      expect(call[2].env.PATH).toContain('/usr/local/bin')
+    } finally {
+      process.env.PATH = originalPath
+    }
+  })
+
   it('honors LATEX_ENGINE', async () => {
     process.env.LATEX_ENGINE = 'xelatex'
     await expect(detectEngine(true)).resolves.toBe('xelatex')

@@ -3,6 +3,9 @@ import { promisify } from 'node:util'
 import { promises as fs } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const LOCAL_BIN = fileURLToPath(new URL('../bin', import.meta.url))
 
 const execFileAsync = promisify(execFile)
 
@@ -26,10 +29,25 @@ const ENGINES = {
 
 let cachedEngine
 
+function childEnv() {
+  const fallbackDirs = [
+    LOCAL_BIN,
+    ...(process.platform === 'win32'
+      ? []
+      : ['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin']),
+  ]
+  const current = (process.env.PATH || '').split(path.delimiter).filter(Boolean)
+  const merged = [...new Set([...current, ...fallbackDirs])]
+  return { ...process.env, PATH: merged.join(path.delimiter) }
+}
+
 async function engineWorks(id) {
   const engine = ENGINES[id]
   try {
-    await execFileAsync(engine.bin, engine.versionArgs, { timeout: 15_000 })
+    await execFileAsync(engine.bin, engine.versionArgs, {
+      timeout: 15_000,
+      env: childEnv(),
+    })
     return true
   } catch {
     return false
@@ -171,6 +189,7 @@ export async function compileLatex(tex, destPdf) {
           cwd: dir,
           timeout: ENGINES.tectonic.timeout,
           maxBuffer: 32 * 1024 * 1024,
+          env: childEnv(),
         },
       )
       collected.push(stdout, stderr)
@@ -188,6 +207,7 @@ export async function compileLatex(tex, destPdf) {
           cwd: dir,
           timeout: ENGINES[engine].timeout,
           maxBuffer: 32 * 1024 * 1024,
+          env: childEnv(),
         })
         collected.push(stdout, stderr)
       }
