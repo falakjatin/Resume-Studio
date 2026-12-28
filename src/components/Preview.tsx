@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import type { Resume } from '../types'
 import { timeAgo } from '../utils'
+import { PdfDocument } from './PdfDocument'
 
 export interface CompileError {
   error: string
@@ -41,6 +42,9 @@ export const Preview = memo(function Preview({
   onDismissError,
 }: PreviewProps) {
   const [showLog, setShowLog] = useState(false)
+  const [pageInfo, setPageInfo] = useState<{ url: string; page: number; total: number } | null>(
+    null,
+  )
   const hasPdf = Boolean(resume.pdfUrl)
   const pdfUrl = resume.pdfUrl ?? null
   const [layers, setLayers] = useState<PdfLayer[]>(() =>
@@ -59,6 +63,7 @@ export const Preview = memo(function Preview({
   layersRef.current = layers
 
   useLayoutEffect(() => {
+    setPageInfo(null)
     if (!pdfUrl) {
       if (layersRef.current.length > 0) {
         layersRef.current = []
@@ -109,6 +114,14 @@ export const Preview = memo(function Preview({
           PDF Preview
         </div>
         <div className="pane-actions">
+          {pageInfo?.url === pdfUrl && pageInfo.total > 0 && (
+            <span
+              className="pdf-page-counter"
+              aria-label={`Page ${pageInfo.page} of ${pageInfo.total}`}
+            >
+              {pageInfo.page} / {pageInfo.total}
+            </span>
+          )}
           {resume.compiledAt && (
             <span className="compiled-at">Compiled {timeAgo(resume.compiledAt)}</span>
           )}
@@ -139,18 +152,25 @@ export const Preview = memo(function Preview({
           layers.map((layer, index) => {
             const isCurrent = index === layers.length - 1
             return (
-              <iframe
+              <div
                 key={layer.key}
-                className={`pdf-frame${
-                  isCurrent ? ' pdf-frame-current' : ' pdf-frame-previous'
+                className={`pdf-layer${
+                  isCurrent ? ' pdf-layer-current' : ' pdf-layer-previous'
                 }${layer.loaded ? ' is-loaded' : ''}`}
                 style={{ zIndex: index + 1 }}
-                src={`${layer.url}#view=FitH`}
-                title={isCurrent ? `${resume.title} PDF preview` : undefined}
                 aria-hidden={isCurrent ? undefined : true}
-                tabIndex={isCurrent ? undefined : -1}
-                onLoad={() => handleFrameLoad(layer.key)}
-              />
+              >
+                <PdfDocument
+                  url={layer.url}
+                  title={isCurrent ? resume.title : ''}
+                  onReady={() => handleFrameLoad(layer.key)}
+                  onPageChange={
+                    isCurrent
+                      ? (page, total) => setPageInfo({ url: layer.url, page, total })
+                      : undefined
+                  }
+                />
+              </div>
             )
           })
         ) : (

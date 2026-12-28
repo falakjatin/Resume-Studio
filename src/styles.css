@@ -998,10 +998,16 @@ kbd {
 }
 
 .compile-btn kbd {
-  margin-left: 2px;
-  border-color: rgba(255, 255, 255, 0.16);
-  background: rgba(0, 0, 0, 0.18);
-  color: rgba(255, 255, 255, 0.72);
+  min-width: 25px;
+  height: 23px;
+  margin-left: 3px;
+  padding: 0 7px;
+  border-color: rgba(255, 255, 255, 0.26);
+  background: rgba(0, 0, 0, 0.24);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 /* --------------------------------------------------------------- Workspace */
@@ -1129,29 +1135,80 @@ kbd {
     #0b0d12;
 }
 
-.pdf-frame {
+.pdf-layer {
   position: absolute;
   inset: 0;
-  width: 100%;
-  height: 100%;
-  border: 0;
-  background: #fff;
 }
 
-.pdf-frame-current {
+.pdf-layer-current {
   opacity: 0;
   transition: opacity 0.22s ease;
   pointer-events: none;
 }
 
-.pdf-frame-current.is-loaded {
+.pdf-layer-current.is-loaded {
   opacity: 1;
   pointer-events: auto;
 }
 
-.pdf-frame-previous {
+.pdf-layer-previous {
   opacity: 1;
   pointer-events: none;
+}
+
+.pdf-viewer {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.pdf-scroll {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 16px;
+}
+
+.pdf-page {
+  flex: none;
+  background: #fff;
+  border-radius: 2px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.4);
+  overflow: hidden;
+}
+
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.pdf-viewer-error {
+  margin: auto;
+  padding: 30px;
+  font-size: 12.5px;
+  color: var(--muted);
+  text-align: center;
+}
+
+.pdf-page-counter {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  margin-right: 2px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--text-soft);
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 550;
+  letter-spacing: 0.02em;
+  font-variant-numeric: tabular-nums;
 }
 
 .preview-empty {

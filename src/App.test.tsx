@@ -297,7 +297,7 @@ describe('App', () => {
       expect(compileLatex).toHaveBeenCalledWith(BASE_CONTENT)
     })
     expect(apiMocks.savePdf).toHaveBeenCalledWith(BASE_ID, expect.any(Uint8Array))
-    expect(await screen.findByTitle('My Resume PDF preview')).toBeInTheDocument()
+    expect(await screen.findByLabelText('My Resume PDF preview')).toBeInTheDocument()
     expect(screen.getByText('PDF compiled')).toBeInTheDocument()
   })
 
@@ -321,7 +321,7 @@ describe('App', () => {
     await waitFor(() => {
       expect(compileLatex).toHaveBeenCalledWith(BASE_CONTENT)
     })
-    expect(await screen.findByTitle('My Resume PDF preview')).toBeInTheDocument()
+    expect(await screen.findByLabelText('My Resume PDF preview')).toBeInTheDocument()
   })
 
   it('also compiles with Ctrl+Enter', async () => {
@@ -333,7 +333,7 @@ describe('App', () => {
     await waitFor(() => {
       expect(compileLatex).toHaveBeenCalledWith(BASE_CONTENT)
     })
-    expect(await screen.findByTitle('My Resume PDF preview')).toBeInTheDocument()
+    expect(await screen.findByLabelText('My Resume PDF preview')).toBeInTheDocument()
   })
 
   it('disables the compile button while a compile is in flight', async () => {
