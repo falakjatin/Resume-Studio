@@ -42,7 +42,7 @@ async function loadOrCreateSecret(file) {
   return generated
 }
 
-export async function getSessionSecret() {
+async function getSessionSecret() {
   const configured = process.env.SESSION_SECRET
   if (configured) return configured
 
@@ -129,7 +129,7 @@ export function isSecureRequest(req) {
   return proto === 'https'
 }
 
-export function requestOrigin(req) {
+function requestOrigin(req) {
   const host = (req.get('x-forwarded-host') || req.get('host') || '')
     .split(',')[0]
     .trim()

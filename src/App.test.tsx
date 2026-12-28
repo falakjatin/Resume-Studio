@@ -193,7 +193,7 @@ afterEach(() => {
 })
 
 function compileButton() {
-  return screen.getAllByRole('button', { name: /^Compile/ })[0]
+  return screen.getByTitle('Compile (⌘↵)')
 }
 
 describe('App', () => {
@@ -301,6 +301,17 @@ describe('App', () => {
     expect(screen.getByText('PDF compiled')).toBeInTheDocument()
   })
 
+  it('places the compile button in the editor toolbar with shortcut hints', async () => {
+    render(<App />)
+    await screen.findByDisplayValue('My Resume')
+
+    const button = compileButton()
+    expect(button).toHaveAttribute('aria-keyshortcuts', 'Meta+Enter Control+Enter')
+    expect(within(button).getByText('⌘↵')).toBeInTheDocument()
+    expect(button.closest('.editor-pane .pane-head')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: /Auto/ })).not.toBeInTheDocument()
+  })
+
   it('compiles with the keyboard shortcut', async () => {
     render(<App />)
     await screen.findByDisplayValue('My Resume')
@@ -313,62 +324,36 @@ describe('App', () => {
     expect(await screen.findByTitle('My Resume PDF preview')).toBeInTheDocument()
   })
 
-  it('auto-compiles the latest edits after typing stops', async () => {
+  it('also compiles with Ctrl+Enter', async () => {
     render(<App />)
     await screen.findByDisplayValue('My Resume')
-    vi.useFakeTimers()
 
-    fireEvent.change(screen.getByTestId('editor'), { target: { value: 'first edit' } })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(900)
-    })
-    fireEvent.change(screen.getByTestId('editor'), { target: { value: 'latest edit' } })
+    fireEvent.keyDown(window, { key: 'Enter', ctrlKey: true })
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1_199)
+    await waitFor(() => {
+      expect(compileLatex).toHaveBeenCalledWith(BASE_CONTENT)
     })
-    expect(compileLatex).not.toHaveBeenCalled()
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1)
-    })
-    await act(async () => {
-      await Promise.resolve()
-    })
-
-    expect(compileLatex).toHaveBeenCalledTimes(1)
-    expect(compileLatex).toHaveBeenCalledWith('latest edit')
-    expect(apiMocks.savePdf).toHaveBeenCalledWith(BASE_ID, expect.any(Uint8Array))
-    vi.useRealTimers()
+    expect(await screen.findByTitle('My Resume PDF preview')).toBeInTheDocument()
   })
 
-  it('serializes auto-compiles and recompiles edits made while compiling', async () => {
-    let resolveFirst: ((value: CompileResult) => void) | null = null
+  it('disables the compile button while a compile is in flight', async () => {
+    let resolveCompile: ((value: CompileResult) => void) | null = null
     vi.mocked(compileLatex).mockImplementationOnce(
       () =>
         new Promise((resolve) => {
-          resolveFirst = resolve
+          resolveCompile = resolve
         }),
     )
+    const user = userEvent.setup()
     render(<App />)
     await screen.findByDisplayValue('My Resume')
-    vi.useFakeTimers()
 
-    fireEvent.change(screen.getByTestId('editor'), { target: { value: 'first source' } })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1_200)
-    })
-    expect(compileLatex).toHaveBeenCalledTimes(1)
-    expect(compileLatex).toHaveBeenLastCalledWith('first source')
-
-    fireEvent.change(screen.getByTestId('editor'), { target: { value: 'second source' } })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1_200)
-    })
-    expect(compileLatex).toHaveBeenCalledTimes(1)
+    await user.click(compileButton())
+    await waitFor(() => expect(compileButton()).toBeDisabled())
+    expect(compileButton()).toHaveTextContent('Compiling…')
 
     await act(async () => {
-      resolveFirst?.({
+      resolveCompile?.({
         ok: true,
         pdf: new Uint8Array([37, 80, 68, 70, 45]),
         error: null,
@@ -379,27 +364,22 @@ describe('App', () => {
       await Promise.resolve()
     })
 
-    expect(compileLatex).toHaveBeenCalledTimes(2)
-    expect(compileLatex).toHaveBeenLastCalledWith('second source')
-    vi.useRealTimers()
+    await waitFor(() => expect(compileButton()).toBeEnabled())
+    expect(compileButton()).toHaveTextContent('Compile')
   })
 
-  it('can disable auto-compile from the header', async () => {
-    const user = userEvent.setup()
+  it('does not auto-compile editor changes', async () => {
     render(<App />)
     await screen.findByDisplayValue('My Resume')
-
-    await user.click(screen.getByTitle('Auto-compile'))
-    expect(screen.getByTitle('Auto-compile')).toHaveAttribute('aria-pressed', 'false')
-    expect(localStorage.getItem('resume-studio:auto-compile')).toBe('off')
-
     vi.useFakeTimers()
+
     fireEvent.change(screen.getByTestId('editor'), { target: { value: 'manual only' } })
     await act(async () => {
       await vi.advanceTimersByTimeAsync(2_000)
     })
 
     expect(compileLatex).not.toHaveBeenCalled()
+    expect(screen.queryByTitle('Auto-compile')).not.toBeInTheDocument()
     vi.useRealTimers()
   })
 

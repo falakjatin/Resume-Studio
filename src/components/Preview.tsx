@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
   AlertCircle,
   ExternalLink,
@@ -19,22 +19,87 @@ export interface CompileError {
 interface PreviewProps {
   resume: Resume
   compiling: boolean
-  engineReady?: boolean
   compileError: CompileError | null
   onCompile: () => void
   onDismissError: () => void
 }
 
+interface PdfLayer {
+  key: string
+  resumeId: string
+  url: string
+  loaded: boolean
+}
+
+const PDF_FADE_MS = 220
+
 export const Preview = memo(function Preview({
   resume,
   compiling,
-  engineReady = true,
   compileError,
   onCompile,
   onDismissError,
 }: PreviewProps) {
   const [showLog, setShowLog] = useState(false)
   const hasPdf = Boolean(resume.pdfUrl)
+  const pdfUrl = resume.pdfUrl ?? null
+  const [layers, setLayers] = useState<PdfLayer[]>(() =>
+    pdfUrl
+      ? [
+          {
+            key: `${resume.id}:${pdfUrl}`,
+            resumeId: resume.id,
+            url: pdfUrl,
+            loaded: false,
+          },
+        ]
+      : [],
+  )
+  const layersRef = useRef(layers)
+  layersRef.current = layers
+
+  useLayoutEffect(() => {
+    if (!pdfUrl) {
+      if (layersRef.current.length > 0) {
+        layersRef.current = []
+        setLayers([])
+      }
+      return
+    }
+    const key = `${resume.id}:${pdfUrl}`
+    if (layersRef.current.some((layer) => layer.key === key)) return
+    const nextLayer: PdfLayer = { key, resumeId: resume.id, url: pdfUrl, loaded: false }
+    const latest = layersRef.current[layersRef.current.length - 1]
+    const next = latest && latest.resumeId === resume.id ? [...layersRef.current, nextLayer] : [nextLayer]
+    layersRef.current = next
+    setLayers(next)
+  }, [pdfUrl, resume.id])
+
+  const handleFrameLoad = useCallback((key: string) => {
+    setLayers((prev) => {
+      const next = prev.map((layer) =>
+        layer.key === key && !layer.loaded ? { ...layer, loaded: true } : layer,
+      )
+      layersRef.current = next
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    if (layers.length <= 1) return
+    const newest = layers[layers.length - 1]
+    if (!newest.loaded) return
+    const timer = window.setTimeout(() => {
+      setLayers((prev) => {
+        const last = prev[prev.length - 1]
+        if (!last?.loaded) return prev
+        const next = [last]
+        layersRef.current = next
+        return next
+      })
+    }, PDF_FADE_MS)
+    return () => window.clearTimeout(timer)
+  }, [layers])
 
   return (
     <section className="preview-pane">
@@ -70,13 +135,24 @@ export const Preview = memo(function Preview({
       </header>
 
       <div className="preview-body">
-        {hasPdf ? (
-          <iframe
-            key={`${resume.id}-${resume.pdfUrl}`}
-            className="pdf-frame"
-            src={`${resume.pdfUrl}#view=FitH`}
-            title={`${resume.title} PDF preview`}
-          />
+        {layers.length > 0 ? (
+          layers.map((layer, index) => {
+            const isCurrent = index === layers.length - 1
+            return (
+              <iframe
+                key={layer.key}
+                className={`pdf-frame${
+                  isCurrent ? ' pdf-frame-current' : ' pdf-frame-previous'
+                }${layer.loaded ? ' is-loaded' : ''}`}
+                style={{ zIndex: index + 1 }}
+                src={`${layer.url}#view=FitH`}
+                title={isCurrent ? `${resume.title} PDF preview` : undefined}
+                aria-hidden={isCurrent ? undefined : true}
+                tabIndex={isCurrent ? undefined : -1}
+                onLoad={() => handleFrameLoad(layer.key)}
+              />
+            )
+          })
         ) : (
           <div className="preview-empty">
             <div className="preview-empty-icon">
@@ -92,18 +168,6 @@ export const Preview = memo(function Preview({
               )}
               Compile PDF
             </button>
-          </div>
-        )}
-
-        {compiling && (
-          <div className="compile-overlay">
-            <Loader2 size={22} className="spin" />
-            <span>Compiling LaTeX…</span>
-            <small>
-              {engineReady
-                ? 'Updating your PDF preview.'
-                : 'Loading the in-browser LaTeX engine…'}
-            </small>
           </div>
         )}
 

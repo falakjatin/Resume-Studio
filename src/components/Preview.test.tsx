@@ -1,5 +1,5 @@
 import type { ComponentProps } from 'react'
-import { render, screen } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
@@ -76,27 +76,41 @@ describe('Preview', () => {
     expect(props.onCompile).toHaveBeenCalled()
   })
 
-  it('shows a compiling overlay and disables controls', () => {
+  it('keeps the current PDF visible while compiling without an overlay', () => {
     renderPreview({
       compiling: true,
       resume: makeResume({ compiledAt: NOW, lastCompileOk: true, pdfUrl: '/pdf' }),
     })
 
-    expect(screen.getByText(/Compiling LaTeX/)).toBeInTheDocument()
-    expect(screen.getByText('Updating your PDF preview.')).toBeInTheDocument()
+    expect(screen.getByTitle('My Resume PDF preview')).toBeInTheDocument()
+    expect(screen.queryByText(/Compiling LaTeX/)).not.toBeInTheDocument()
     expect(screen.getByTitle('Recompile (⌘↵)')).toBeDisabled()
   })
 
-  it('shows engine loading progress during the first compile', () => {
-    renderPreview({ compiling: true, engineReady: false })
-
-    expect(screen.getByText(/Compiling LaTeX/)).toBeInTheDocument()
-    expect(screen.getByText('Loading the in-browser LaTeX engine…')).toBeInTheDocument()
-  })
-
-  it('disables the empty-state compile button while compiling', () => {
+  it('disables the empty-state compile button while compiling, without an overlay', () => {
     renderPreview({ compiling: true })
     expect(screen.getByRole('button', { name: /Compile PDF/ })).toBeDisabled()
+    expect(screen.queryByText(/Compiling LaTeX/)).not.toBeInTheDocument()
+  })
+
+  it('keeps the previous PDF visible until the replacement has loaded', async () => {
+    const first = makeResume({ compiledAt: NOW, lastCompileOk: true, pdfUrl: '/old.pdf' })
+    const { container, rerender, props } = renderPreview({ resume: first })
+
+    rerender(<Preview {...props} resume={{ ...first, pdfUrl: '/new.pdf' }} />)
+
+    let frames = container.querySelectorAll('iframe')
+    expect(frames).toHaveLength(2)
+    expect(frames[0]).toHaveAttribute('src', '/old.pdf#view=FitH')
+    expect(frames[1]).toHaveAttribute('src', '/new.pdf#view=FitH')
+    expect(frames[1]).toHaveClass('pdf-frame-current')
+
+    fireEvent.load(frames[1])
+
+    await waitFor(() => expect(container.querySelectorAll('iframe')).toHaveLength(1))
+    frames = container.querySelectorAll('iframe')
+    expect(frames[0]).toHaveAttribute('src', '/new.pdf#view=FitH')
+    expect(frames[0]).toHaveClass('is-loaded')
   })
 
   it('shows compilation errors with an optional log', async () => {

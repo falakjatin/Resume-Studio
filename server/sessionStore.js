@@ -2,7 +2,6 @@ import { promises as fs } from 'node:fs'
 
 import { pdfPath } from './store.js'
 import {
-  LOCAL_OWNER,
   applyResumePatch,
   createResumeRecord,
   duplicateResumeInput,
@@ -80,36 +79,6 @@ export async function importResume(record, owner) {
   if (!resume) return null
   bucket(owner).set(resume.id, resume)
   return publicResume(resume)
-}
-
-export async function claimLocalSession(owner) {
-  const target = normalizeOwner(owner)
-  if (target === LOCAL_OWNER) return 0
-
-  const local = sessions.get(LOCAL_OWNER)
-  if (!local) return 0
-
-  const resumes = bucket(target)
-  let moved = 0
-  for (const [id, resume] of local) {
-    resumes.set(id, { ...resume, owner: target })
-    moved += 1
-  }
-  sessions.delete(LOCAL_OWNER)
-  return moved
-}
-
-export async function clearSession(owner) {
-  const key = normalizeOwner(owner)
-  const resumes = sessions.get(key)
-  if (!resumes) return 0
-
-  const ids = [...resumes.keys()]
-  sessions.delete(key)
-  await Promise.all(
-    ids.map((id) => fs.rm(pdfPath(id), { force: true }).catch(() => {})),
-  )
-  return ids.length
 }
 
 export function resetSessions() {

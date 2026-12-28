@@ -8,7 +8,7 @@ Write your resume in LaTeX, compile it right in your browser, preview the PDF si
 
 - **LaTeX editor** with CodeMirror syntax highlighting and keyboard shortcuts
 - **In-browser PDF preview** compiled with TeX Live (BusyTeX WebAssembly) — no local LaTeX installation required
-- **Debounced auto-compile** — compiles as you type, serializing runs and always compiling the latest edit, with an Auto toggle in the header
+- **Manual compile** — compile from the editor toolbar or with `⌘↵` / `Ctrl+Enter`
 - **Built-in templates** for resumes, cover letters, and blank documents
 - **Session-only workspace** — edit, compile, and download PDFs without signing in
 - **Google Drive persistence** — connect Drive to save documents and PDFs across sessions

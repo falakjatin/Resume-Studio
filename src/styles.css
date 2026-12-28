@@ -1,7 +1,5 @@
 :root {
   --bg: #090a0e;
-  --bg-elev: #0d0f14;
-  --panel: #101218;
   --panel-2: #151821;
   --panel-3: #1b1f2b;
   --border: #222632;
@@ -11,7 +9,6 @@
   --muted: #8b92a5;
   --faint: #5c6377;
   --accent: #7c6cf6;
-  --accent-2: #a78bfa;
   --accent-3: #c4b5fd;
   --accent-soft: rgba(124, 108, 246, 0.14);
   --accent-ring: rgba(124, 108, 246, 0.35);
@@ -19,7 +16,6 @@
   --danger-soft: rgba(248, 113, 113, 0.1);
   --success: #34d399;
   --warn: #fbbf24;
-  --radius: 12px;
   --mono: "SFMono-Regular", "SF Mono", ui-monospace, Menlo, Monaco, "Cascadia Code",
     "Roboto Mono", monospace;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, "Helvetica Neue", Arial,
@@ -508,39 +504,6 @@ button:disabled {
   text-transform: none;
 }
 
-.engine-warning {
-  padding: 10px;
-  border: 1px solid rgba(251, 191, 36, 0.22);
-  border-radius: 9px;
-  background: rgba(251, 191, 36, 0.07);
-}
-
-.engine-warning-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  font-weight: 600;
-  color: #fcd34d;
-}
-
-.engine-warning p {
-  margin: 6px 0 9px;
-  font-size: 11px;
-  line-height: 1.55;
-  color: #c7a964;
-}
-
-.engine-warning code,
-.engine-banner code {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.3);
-  font-family: var(--mono);
-  font-size: 10.5px;
-  color: #fcd34d;
-}
-
 .footer-hint {
   margin: 10px 4px 0;
   font-size: 10px;
@@ -894,36 +857,6 @@ kbd {
   left: 14px;
 }
 
-.engine-banner {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  border-bottom: 1px solid rgba(251, 191, 36, 0.18);
-  background: rgba(251, 191, 36, 0.06);
-  color: #d8b969;
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-.engine-banner svg {
-  flex: none;
-  color: var(--warn);
-}
-
-.engine-banner .link-btn {
-  margin-left: auto;
-  flex: none;
-}
-
-.engine-banner.inline {
-  margin-top: 26px;
-  border: 1px solid rgba(251, 191, 36, 0.18);
-  border-radius: 9px;
-  max-width: 540px;
-  text-align: left;
-}
-
 .loading-state {
   margin: auto;
   display: flex;
@@ -1037,41 +970,15 @@ kbd {
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
 }
 
-.auto-compile-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 34px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
-  background: transparent;
-  color: var(--muted);
-  font-size: 12px;
-  font-weight: 550;
-  transition: background 0.13s ease, border-color 0.13s ease, color 0.13s ease;
-}
-
-.auto-compile-btn:hover {
-  background: var(--panel-3);
-  color: var(--text);
-}
-
-.auto-compile-btn.active {
-  border-color: rgba(124, 108, 246, 0.35);
-  background: var(--accent-soft);
-  color: var(--accent-3);
-}
-
 .compile-btn {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 36px;
-  margin-left: 5px;
-  padding: 0 12px;
+  gap: 6px;
+  height: 30px;
+  margin-left: 6px;
+  padding: 0 10px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   color: #fff;
   font-size: 12.5px;
   font-weight: 600;
@@ -1223,10 +1130,28 @@ kbd {
 }
 
 .pdf-frame {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   border: 0;
   background: #fff;
+}
+
+.pdf-frame-current {
+  opacity: 0;
+  transition: opacity 0.22s ease;
+  pointer-events: none;
+}
+
+.pdf-frame-current.is-loaded {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.pdf-frame-previous {
+  opacity: 1;
+  pointer-events: none;
 }
 
 .preview-empty {
@@ -1262,34 +1187,6 @@ kbd {
   line-height: 1.6;
   color: var(--muted);
   max-width: 260px;
-}
-
-.compile-overlay {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 9px;
-  background: rgba(9, 10, 14, 0.72);
-  backdrop-filter: blur(3px);
-  color: var(--text-soft);
-  font-size: 13px;
-  animation: fade-in 0.15s ease;
-}
-
-.compile-overlay svg {
-  color: var(--accent-2);
-}
-
-.compile-overlay small {
-  max-width: 270px;
-  text-align: center;
-  font-size: 11.5px;
-  line-height: 1.55;
-  color: var(--muted);
 }
 
 .error-panel {
